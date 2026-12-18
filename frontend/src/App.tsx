@@ -71,7 +71,7 @@ export function App() {
       setProfileError(
         err instanceof ApiClientError
           ? err.message
-          : 'Could not verify session with FastAPI backend.',
+          : `Could not verify session with FastAPI backend (${err instanceof Error ? err.message : 'network error'}).`,
       )
     } finally {
       setLoadingProfile(false)

@@ -44,6 +44,7 @@ export function AuthForm() {
           email: email.trim(),
           password,
           options: {
+            emailRedirectTo: window.location.origin,
             data: {
               display_name: displayName.trim() || email.trim().split('@')[0],
             },

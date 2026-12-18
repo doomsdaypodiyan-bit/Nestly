@@ -26,9 +26,16 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json",
     )
 
+    cors_regex = (
+        r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+        if settings.environment == "development"
+        else None
+    )
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
+        allow_origin_regex=cors_regex,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
