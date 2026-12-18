@@ -1,0 +1,69 @@
+"""Security exceptions and Supabase JWT authentication helpers."""
+
+from dataclasses import dataclass
+from fastapi import HTTPException, status
+from supabase import Client, create_client
+
+from app.core.config import Settings
+
+
+class ApiError(HTTPException):
+    """HTTPException carrying a machine-readable error_code."""
+
+    def __init__(
+        self,
+        status_code: int,
+        detail: str,
+        error_code: str,
+    ) -> None:
+        super().__init__(status_code=status_code, detail=detail)
+        self.error_code = error_code
+
+
+@dataclass(frozen=True)
+class AuthenticatedIdentity:
+    """Verified identity extracted from a Supabase Auth JWT."""
+
+    user_id: str
+    email: str | None
+    access_token: str
+
+
+class TokenVerifier:
+    """Verifies Bearer JWTs against Supabase Auth."""
+
+    def verify(self, token: str, settings: Settings) -> AuthenticatedIdentity:
+        """Validate JWT via Supabase Auth and return verified identity."""
+        if not settings.supabase_configured:
+            raise ApiError(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Supabase authentication is not configured on the server.",
+                error_code="SUPABASE_NOT_CONFIGURED",
+            )
+
+        try:
+            client: Client = create_client(
+                settings.supabase_url,
+                settings.supabase_anon_key,
+            )
+            response = client.auth.get_user(token)
+        except Exception as exc:
+            raise ApiError(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired authentication token.",
+                error_code="INVALID_TOKEN",
+            ) from exc
+
+        user = getattr(response, "user", None)
+        if user is None or not getattr(user, "id", None):
+            raise ApiError(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication token did not resolve to a valid user.",
+                error_code="INVALID_TOKEN",
+            )
+
+        return AuthenticatedIdentity(
+            user_id=str(user.id),
+            email=getattr(user, "email", None),
+            access_token=token,
+        )

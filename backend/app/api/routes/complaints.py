@@ -1,0 +1,99 @@
+"""Complaint submission and retrieval routes."""
+
+from typing import Annotated
+from uuid import UUID
+from fastapi import APIRouter, Depends, Query, status
+
+from app.api.deps import get_current_user, get_identity, get_repository
+from app.core.security import AuthenticatedIdentity
+from app.database.repository import DataRepository
+from app.schemas.auth import CurrentUserResponse
+from app.schemas.common import ErrorResponse
+from app.schemas.complaint import (
+    ComplaintCategory,
+    ComplaintCreate,
+    ComplaintListResponse,
+    ComplaintResponse,
+    ComplaintStatus,
+)
+from app.services import complaint_service
+
+router = APIRouter(prefix="/api/complaints", tags=["Complaints"])
+
+
+@router.post(
+    "",
+    response_model=ComplaintResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
+    summary="Submit a resident complaint",
+)
+def create_complaint(
+    payload: ComplaintCreate,
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> ComplaintResponse:
+    """Create a complaint with server-derived resident identity."""
+    return complaint_service.submit_complaint(
+        actor=current_user,
+        payload=payload,
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.get(
+    "",
+    response_model=ComplaintListResponse,
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+    summary="List complaints permitted for the authenticated user",
+)
+def list_complaints(
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+    complaint_status: ComplaintStatus | None = Query(default=None, alias="status"),
+    category: ComplaintCategory | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> ComplaintListResponse:
+    """List complaints belonging to the resident (or all complaints for admin)."""
+    return complaint_service.list_permitted_complaints(
+        actor=current_user,
+        repo=repo,
+        complaint_status=complaint_status,
+        category=category,
+        limit=limit,
+        offset=offset,
+        access_token=identity.access_token,
+    )
+
+
+@router.get(
+    "/{complaint_id}",
+    response_model=ComplaintResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+    },
+    summary="Get a single complaint by ID",
+)
+def get_complaint(
+    complaint_id: UUID,
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> ComplaintResponse:
+    """Return a single complaint if the authenticated user is permitted to view it."""
+    return complaint_service.get_permitted_complaint(
+        actor=current_user,
+        complaint_id=str(complaint_id),
+        repo=repo,
+        access_token=identity.access_token,
+    )

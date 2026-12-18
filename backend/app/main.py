@@ -1,0 +1,73 @@
+"""FastAPI application entrypoint for Nestly."""
+
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.routes import auth, complaints, health
+from app.core.config import get_settings
+from app.core.security import ApiError
+
+
+def create_app() -> FastAPI:
+    """Construct and configure the FastAPI application."""
+    settings = get_settings()
+
+    app = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        description=(
+            "Nestly — Intelligent Multi-Agent Platform for Smart Residential "
+            "Community Management (Sprint 1 Foundation API)."
+        ),
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.exception_handler(ApiError)
+    async def api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "error_code": exc.error_code},
+        )
+
+    @app.exception_handler(HTTPException)
+    async def http_exception_handler(
+        _request: Request, exc: HTTPException
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": str(exc.detail), "error_code": "HTTP_ERROR"},
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        first = exc.errors()[0] if exc.errors() else {}
+        loc = ".".join(str(part) for part in first.get("loc", []))
+        msg = first.get("msg", "Invalid request payload.")
+        detail = f"{loc}: {msg}" if loc else msg
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={"detail": detail, "error_code": "VALIDATION_ERROR"},
+        )
+
+    app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(complaints.router)
+
+    return app
+
+
+app = create_app()
