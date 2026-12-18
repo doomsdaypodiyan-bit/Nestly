@@ -1,8 +1,26 @@
 import type {
+  ApartmentRecord,
+  Booking,
+  BookingListResponse,
   Complaint,
   ComplaintCreateInput,
   ComplaintListResponse,
   CurrentUser,
+  Facility,
+  FacilityAvailability,
+  GroceryListResponse,
+  GroceryRequest,
+  GroceryRequestCreateInput,
+  GroupOrder,
+  Technician,
+  Vendor,
+  VendorQuote,
+  Visitor,
+  VisitorCreateInput,
+  VisitorListResponse,
+  WorkOrder,
+  WorkOrderListResponse,
+  WorkOrderStatus,
 } from '../types/nestly'
 
 const API_BASE_URL = (
@@ -51,6 +69,20 @@ export function fetchCurrentUser(accessToken: string): Promise<CurrentUser> {
   return requestJson<CurrentUser>('/api/me', accessToken)
 }
 
+export function updateProfile(
+  accessToken: string,
+  input: { display_name?: string; phone?: string },
+): Promise<CurrentUser> {
+  return requestJson<CurrentUser>('/api/profile', accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })
+}
+
+export function fetchApartments(accessToken: string): Promise<ApartmentRecord[]> {
+  return requestJson<ApartmentRecord[]>('/api/apartments', accessToken)
+}
+
 export function fetchComplaints(accessToken: string): Promise<ComplaintListResponse> {
   return requestJson<ComplaintListResponse>('/api/complaints?limit=50&offset=0', accessToken)
 }
@@ -62,5 +94,146 @@ export function submitComplaint(
   return requestJson<Complaint>('/api/complaints', accessToken, {
     method: 'POST',
     body: JSON.stringify(input),
+  })
+}
+
+export function fetchTechnicians(accessToken: string): Promise<Technician[]> {
+  return requestJson<Technician[]>('/api/technicians', accessToken)
+}
+
+export function fetchWorkOrders(accessToken: string): Promise<WorkOrderListResponse> {
+  return requestJson<WorkOrderListResponse>('/api/work-orders?limit=50&offset=0', accessToken)
+}
+
+export function assignWorkOrder(
+  accessToken: string,
+  complaint_id: string,
+  technician_id: string,
+): Promise<WorkOrder> {
+  return requestJson<WorkOrder>('/api/work-orders', accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ complaint_id, technician_id }),
+  })
+}
+
+export function updateWorkOrderStatus(
+  accessToken: string,
+  workOrderId: string,
+  status: WorkOrderStatus,
+  resolution_note?: string,
+): Promise<WorkOrder> {
+  return requestJson<WorkOrder>(`/api/work-orders/${workOrderId}/status`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, resolution_note: resolution_note || undefined }),
+  })
+}
+
+export function fetchVisitors(accessToken: string): Promise<VisitorListResponse> {
+  return requestJson<VisitorListResponse>('/api/visitors?limit=50&offset=0', accessToken)
+}
+
+export function registerVisitor(
+  accessToken: string,
+  input: VisitorCreateInput,
+): Promise<Visitor> {
+  return requestJson<Visitor>('/api/visitors', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function decideVisitor(
+  accessToken: string,
+  visitorId: string,
+  decision: 'approved' | 'rejected',
+): Promise<Visitor> {
+  return requestJson<Visitor>(`/api/visitors/${visitorId}/approval`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ decision }),
+  })
+}
+
+export function logVisitorGateEvent(
+  accessToken: string,
+  visitorId: string,
+  eventType: 'entry' | 'exit',
+): Promise<unknown> {
+  return requestJson(`/api/visitors/${visitorId}/${eventType}`, accessToken, {
+    method: 'POST',
+  })
+}
+
+export function fetchGroceryRequests(accessToken: string): Promise<GroceryListResponse> {
+  return requestJson<GroceryListResponse>('/api/grocery-requests?limit=50&offset=0', accessToken)
+}
+
+export function submitGroceryRequest(
+  accessToken: string,
+  input: GroceryRequestCreateInput,
+): Promise<GroceryRequest> {
+  return requestJson<GroceryRequest>('/api/grocery-requests', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function fetchVendors(accessToken: string): Promise<Vendor[]> {
+  return requestJson<Vendor[]>('/api/vendors', accessToken)
+}
+
+export function fetchVendorQuotes(
+  accessToken: string,
+  vendorId: string,
+): Promise<VendorQuote[]> {
+  return requestJson<VendorQuote[]>(`/api/vendors/${vendorId}/quotes`, accessToken)
+}
+
+export function fetchGroupOrders(accessToken: string): Promise<GroupOrder[]> {
+  return requestJson<GroupOrder[]>('/api/group-orders', accessToken)
+}
+
+export function decideGroupOrder(
+  accessToken: string,
+  orderId: string,
+  decision: 'approved' | 'rejected',
+): Promise<GroupOrder> {
+  return requestJson<GroupOrder>(`/api/group-orders/${orderId}/approval`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ decision }),
+  })
+}
+
+export function fetchFacilities(accessToken: string): Promise<Facility[]> {
+  return requestJson<Facility[]>('/api/facilities', accessToken)
+}
+
+export function fetchFacilityAvailability(
+  accessToken: string,
+  facilityId: string,
+  dateStr: string,
+): Promise<FacilityAvailability> {
+  return requestJson<FacilityAvailability>(
+    `/api/facilities/${facilityId}/availability?date=${encodeURIComponent(dateStr)}`,
+    accessToken,
+  )
+}
+
+export function fetchBookings(accessToken: string): Promise<BookingListResponse> {
+  return requestJson<BookingListResponse>('/api/bookings?limit=50&offset=0', accessToken)
+}
+
+export function createBooking(
+  accessToken: string,
+  input: { facility_id: string; start_at: string; end_at: string; purpose?: string },
+): Promise<Booking> {
+  return requestJson<Booking>('/api/bookings', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function cancelBooking(accessToken: string, bookingId: string): Promise<Booking> {
+  return requestJson<Booking>(`/api/bookings/${bookingId}`, accessToken, {
+    method: 'DELETE',
   })
 }

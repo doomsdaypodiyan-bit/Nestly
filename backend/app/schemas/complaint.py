@@ -86,3 +86,77 @@ class ComplaintListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class ComplaintUpdate(BaseModel):
+    """Admin-only complaint status/priority update."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: ComplaintStatus | None = None
+    priority: ComplaintPriority | None = None
+
+
+class TechnicianResponse(BaseModel):
+    """Technician directory record."""
+
+    id: str
+    profile_id: str
+    display_name: str
+    skills: list[str]
+    availability_status: str
+    active: bool
+
+
+class WorkOrderStatus(str, Enum):
+    """Work order lifecycle statuses."""
+
+    ASSIGNED = "assigned"
+    IN_PROGRESS = "in_progress"
+    RESOLVED = "resolved"
+    CLOSED = "closed"
+    CANCELLED = "cancelled"
+
+
+class WorkOrderCreate(BaseModel):
+    """Payload for admin to assign a technician to a complaint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    complaint_id: UUID
+    technician_id: UUID
+
+
+class WorkOrderStatusUpdate(BaseModel):
+    """Payload for technician/admin to update work order progress."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: WorkOrderStatus
+    resolution_note: str | None = Field(default=None, max_length=1000)
+
+
+class WorkOrderResponse(BaseModel):
+    """Persisted maintenance work order."""
+
+    id: str
+    complaint_id: str
+    technician_id: str
+    technician_name: str | None = None
+    assigned_by: str
+    status: WorkOrderStatus
+    assigned_at: datetime
+    resolved_at: datetime | None = None
+    resolution_note: str | None = None
+    complaint_description: str | None = None
+    complaint_category: ComplaintCategory | None = None
+    apartment_label: str | None = None
+
+
+class WorkOrderListResponse(BaseModel):
+    """Paginated list of work orders."""
+
+    items: list[WorkOrderResponse]
+    total: int
+    limit: int
+    offset: int

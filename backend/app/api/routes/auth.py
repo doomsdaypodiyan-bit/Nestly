@@ -3,9 +3,12 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends
 
-from app.api.deps import get_current_user
-from app.schemas.auth import CurrentUserResponse
+from app.api.deps import get_current_user, get_identity, get_repository
+from app.core.security import AuthenticatedIdentity
+from app.database.repository import DataRepository
+from app.schemas.auth import ApartmentRecord, CurrentUserResponse, ProfileUpdate
 from app.schemas.common import ErrorResponse
+from app.services import auth_service
 
 router = APIRouter(prefix="/api", tags=["Auth & Profile"])
 
@@ -34,3 +37,43 @@ def read_profile(
 ) -> CurrentUserResponse:
     """Return the authenticated user's profile, role, and active apartments."""
     return current_user
+
+
+@router.patch(
+    "/profile",
+    response_model=CurrentUserResponse,
+    responses={401: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
+    summary="Update allowed profile fields (display_name, phone)",
+)
+def update_profile(
+    payload: ProfileUpdate,
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> CurrentUserResponse:
+    """Update display_name or phone without ever allowing role changes."""
+    return auth_service.update_own_profile(
+        actor=current_user,
+        payload=payload,
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.get(
+    "/apartments",
+    response_model=list[ApartmentRecord],
+    responses={401: {"model": ErrorResponse}},
+    summary="List apartments permitted for the authenticated user",
+)
+def list_apartments(
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> list[ApartmentRecord]:
+    """Return all apartments for admin/security, or own apartments for residents."""
+    return auth_service.list_permitted_apartments(
+        actor=current_user,
+        repo=repo,
+        access_token=identity.access_token,
+    )

@@ -1,18 +1,77 @@
 """Repository protocol and Supabase PostgREST implementation."""
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Protocol
 from fastapi import status
 
 from app.core.config import Settings
 from app.core.security import ApiError
+from app.database.mappers import (
+    map_apartment,
+    map_booking,
+    map_complaint,
+    map_facility,
+    map_grocery_request,
+    map_group_order,
+    map_technician,
+    map_vendor,
+    map_vendor_quote,
+    map_visitor,
+    map_visitor_entry_log,
+    map_work_order,
+)
 from app.database.supabase_client import create_server_supabase_client
-from app.schemas.auth import ApartmentSummary, CurrentUserResponse, UserRole
+from app.schemas.auth import ApartmentRecord, ApartmentSummary, CurrentUserResponse, UserRole
 from app.schemas.complaint import (
     ComplaintCategory,
     ComplaintPriority,
     ComplaintResponse,
     ComplaintStatus,
+    TechnicianResponse,
+    WorkOrderResponse,
+    WorkOrderStatus,
+)
+from app.schemas.facility import BookingResponse, BookingStatus, FacilityResponse
+from app.schemas.grocery import (
+    GroceryRequestResponse,
+    GroupOrderResponse,
+    ParticipantApprovalDecision,
+    VendorQuoteResponse,
+    VendorResponse,
+)
+from app.schemas.visitor import (
+    ApprovalDecision,
+    VisitorEntryLogResponse,
+    VisitorResponse,
+    VisitorStatus,
+)
+
+COMPLAINT_SELECT = (
+    "id, resident_id, apartment_id, category, description, priority, "
+    "ai_suggested_priority, status, created_at, updated_at, apartments(block, unit_number)"
+)
+WORK_ORDER_SELECT = (
+    "id, complaint_id, technician_id, assigned_by, status, assigned_at, "
+    "resolved_at, resolution_note, technicians(profiles(display_name)), "
+    "complaints(description, category, apartments(block, unit_number))"
+)
+VISITOR_SELECT = (
+    "id, host_apartment_id, visitor_name, purpose, expected_at, expiry_at, "
+    "status, created_by, created_at, updated_at, apartments(block, unit_number)"
+)
+GROCERY_SELECT = (
+    "id, resident_id, apartment_id, product, quantity, unit, requested_for, "
+    "status, created_at, updated_at, apartments(block, unit_number)"
+)
+GROUP_ORDER_SELECT = (
+    "id, proposal_status, vendor_id, total_estimate, approval_status, order_status, "
+    "source_type, expires_at, created_at, vendors(name), "
+    "group_order_items(id, product, quantity, unit, unit_price, line_total), "
+    "order_participants(id, resident_id, quantity_share, amount_share, approval_status, approved_at)"
+)
+BOOKING_SELECT = (
+    "id, facility_id, resident_id, start_at, end_at, purpose, status, created_at, "
+    "facilities(name)"
 )
 
 
@@ -20,22 +79,25 @@ class DataRepository(Protocol):
     """Data access contract shared by Supabase and test repositories."""
 
     def get_user_profile(
+        self, user_id: str, email: str | None, access_token: str | None = None
+    ) -> CurrentUserResponse | None: ...
+
+    def update_user_profile(
         self,
         user_id: str,
         email: str | None,
+        display_name: str | None,
+        phone: str | None,
         access_token: str | None = None,
-    ) -> CurrentUserResponse | None:
-        """Fetch user profile and active apartment memberships."""
-        ...
+    ) -> CurrentUserResponse | None: ...
+
+    def list_apartments(
+        self, resident_id: str | None = None, access_token: str | None = None
+    ) -> list[ApartmentRecord]: ...
 
     def is_active_resident_of(
-        self,
-        user_id: str,
-        apartment_id: str,
-        access_token: str | None = None,
-    ) -> bool:
-        """Return True if user has an active membership in the apartment."""
-        ...
+        self, user_id: str, apartment_id: str, access_token: str | None = None
+    ) -> bool: ...
 
     def create_complaint(
         self,
@@ -45,9 +107,7 @@ class DataRepository(Protocol):
         description: str,
         priority: ComplaintPriority,
         access_token: str | None = None,
-    ) -> ComplaintResponse:
-        """Persist a new complaint with status='submitted'."""
-        ...
+    ) -> ComplaintResponse: ...
 
     def list_complaints(
         self,
@@ -57,50 +117,188 @@ class DataRepository(Protocol):
         limit: int,
         offset: int,
         access_token: str | None = None,
-    ) -> tuple[list[ComplaintResponse], int]:
-        """List complaints matching optional filters."""
-        ...
+    ) -> tuple[list[ComplaintResponse], int]: ...
 
     def get_complaint_by_id(
+        self, complaint_id: str, access_token: str | None = None
+    ) -> ComplaintResponse | None: ...
+
+    def update_complaint(
         self,
         complaint_id: str,
+        complaint_status: ComplaintStatus | None,
+        priority: ComplaintPriority | None,
         access_token: str | None = None,
-    ) -> ComplaintResponse | None:
-        """Fetch a single complaint by ID."""
-        ...
+    ) -> ComplaintResponse | None: ...
 
+    def list_technicians(
+        self, access_token: str | None = None
+    ) -> list[TechnicianResponse]: ...
 
-def _format_apartment_label(apartment_row: dict[str, Any] | None) -> str | None:
-    if not apartment_row:
-        return None
-    block = apartment_row.get("block")
-    unit = apartment_row.get("unit_number")
-    if block and unit:
-        return f"Block {block} · {unit}"
-    return None
+    def get_technician_by_id(
+        self, technician_id: str, access_token: str | None = None
+    ) -> TechnicianResponse | None: ...
 
+    def get_technician_by_profile_id(
+        self, profile_id: str, access_token: str | None = None
+    ) -> TechnicianResponse | None: ...
 
-def _map_complaint(row: dict[str, Any]) -> ComplaintResponse:
-    apt = row.get("apartments")
-    if isinstance(apt, list):
-        apt = apt[0] if apt else None
-    return ComplaintResponse(
-        id=str(row["id"]),
-        resident_id=str(row["resident_id"]),
-        apartment_id=str(row["apartment_id"]),
-        apartment_label=_format_apartment_label(apt),
-        category=ComplaintCategory(row["category"]),
-        description=row["description"],
-        priority=ComplaintPriority(row["priority"]),
-        ai_suggested_priority=(
-            ComplaintPriority(row["ai_suggested_priority"])
-            if row.get("ai_suggested_priority")
-            else None
-        ),
-        status=ComplaintStatus(row["status"]),
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-    )
+    def create_work_order(
+        self,
+        complaint_id: str,
+        technician_id: str,
+        assigned_by: str,
+        access_token: str | None = None,
+    ) -> WorkOrderResponse: ...
+
+    def list_work_orders(
+        self,
+        technician_id: str | None,
+        work_status: WorkOrderStatus | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[WorkOrderResponse], int]: ...
+
+    def get_work_order_by_id(
+        self, work_order_id: str, access_token: str | None = None
+    ) -> WorkOrderResponse | None: ...
+
+    def update_work_order_status(
+        self,
+        work_order_id: str,
+        new_status: WorkOrderStatus,
+        resolution_note: str | None,
+        access_token: str | None = None,
+    ) -> WorkOrderResponse | None: ...
+
+    def create_visitor(
+        self,
+        host_apartment_id: str,
+        visitor_name: str,
+        purpose: str,
+        expected_at: datetime,
+        expiry_at: datetime,
+        created_by: str,
+        access_token: str | None = None,
+    ) -> VisitorResponse: ...
+
+    def list_visitors(
+        self,
+        host_apartment_ids: list[str] | None,
+        visitor_status: VisitorStatus | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[VisitorResponse], int]: ...
+
+    def get_visitor_by_id(
+        self, visitor_id: str, access_token: str | None = None
+    ) -> VisitorResponse | None: ...
+
+    def record_visitor_approval(
+        self,
+        visitor_id: str,
+        resident_id: str,
+        decision: ApprovalDecision,
+        expires_at: datetime,
+        note: str | None,
+        access_token: str | None = None,
+    ) -> VisitorResponse: ...
+
+    def record_visitor_gate_event(
+        self,
+        visitor_id: str,
+        guard_profile_id: str,
+        event_type: str,
+        new_visitor_status: VisitorStatus,
+        access_token: str | None = None,
+    ) -> VisitorEntryLogResponse: ...
+
+    def create_grocery_request(
+        self,
+        resident_id: str,
+        apartment_id: str,
+        product: str,
+        quantity: float,
+        unit: str,
+        requested_for: date,
+        access_token: str | None = None,
+    ) -> GroceryRequestResponse: ...
+
+    def list_grocery_requests(
+        self,
+        resident_id: str | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[GroceryRequestResponse], int]: ...
+
+    def list_vendors(
+        self, access_token: str | None = None
+    ) -> list[VendorResponse]: ...
+
+    def list_vendor_quotes(
+        self, vendor_id: str, access_token: str | None = None
+    ) -> list[VendorQuoteResponse]: ...
+
+    def list_group_orders(
+        self, resident_id: str | None, access_token: str | None = None
+    ) -> list[GroupOrderResponse]: ...
+
+    def get_group_order_by_id(
+        self, order_id: str, access_token: str | None = None
+    ) -> GroupOrderResponse | None: ...
+
+    def record_group_order_decision(
+        self,
+        order_id: str,
+        resident_id: str,
+        decision: ParticipantApprovalDecision,
+        access_token: str | None = None,
+    ) -> GroupOrderResponse: ...
+
+    def list_facilities(
+        self, access_token: str | None = None
+    ) -> list[FacilityResponse]: ...
+
+    def get_facility_by_id(
+        self, facility_id: str, access_token: str | None = None
+    ) -> FacilityResponse | None: ...
+
+    def list_confirmed_bookings_for_window(
+        self,
+        facility_id: str,
+        window_start: datetime,
+        window_end: datetime,
+        access_token: str | None = None,
+    ) -> list[BookingResponse]: ...
+
+    def create_booking(
+        self,
+        facility_id: str,
+        resident_id: str,
+        start_at: datetime,
+        end_at: datetime,
+        purpose: str | None,
+        access_token: str | None = None,
+    ) -> BookingResponse: ...
+
+    def list_bookings(
+        self,
+        resident_id: str | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[BookingResponse], int]: ...
+
+    def get_booking_by_id(
+        self, booking_id: str, access_token: str | None = None
+    ) -> BookingResponse | None: ...
+
+    def cancel_booking(
+        self, booking_id: str, access_token: str | None = None
+    ) -> BookingResponse | None: ...
 
 
 class SupabaseRepository:
@@ -178,6 +376,58 @@ class SupabaseRepository:
             apartments=apartments,
         )
 
+    def update_user_profile(
+        self,
+        user_id: str,
+        email: str | None,
+        display_name: str | None,
+        phone: str | None,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse | None:
+        updates: dict[str, Any] = {}
+        if display_name is not None:
+            updates["display_name"] = display_name.strip()
+        if phone is not None:
+            updates["phone"] = phone.strip() or None
+        if updates:
+            self._client(access_token).table("profiles").update(updates).eq(
+                "id", user_id
+            ).execute()
+        return self.get_user_profile(user_id, email, access_token)
+
+    def list_apartments(
+        self, resident_id: str | None = None, access_token: str | None = None
+    ) -> list[ApartmentRecord]:
+        client = self._client(access_token)
+        if resident_id is None:
+            res = (
+                client.table("apartments")
+                .select("id, block, unit_number, status")
+                .order("block")
+                .order("unit_number")
+                .execute()
+            )
+            return [map_apartment(r) for r in (res.data or [])]
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        ra_res = (
+            client.table("resident_apartments")
+            .select("active_to, apartments(id, block, unit_number, status)")
+            .eq("resident_id", resident_id)
+            .lte("active_from", now_iso)
+            .execute()
+        )
+        items: list[ApartmentRecord] = []
+        for row in ra_res.data or []:
+            if row.get("active_to") and str(row["active_to"]) <= now_iso:
+                continue
+            apt = row.get("apartments")
+            if isinstance(apt, list):
+                apt = apt[0] if apt else None
+            if apt:
+                items.append(map_apartment(apt))
+        return items
+
     def is_active_resident_of(
         self,
         user_id: str,
@@ -231,10 +481,9 @@ class SupabaseRepository:
                 error_code="COMPLAINT_CREATE_FAILED",
             )
         created_id = str(insert_res.data[0]["id"])
-        created = self.get_complaint_by_id(created_id, access_token)
-        if not created:
-            return _map_complaint(insert_res.data[0])
-        return created
+        return self.get_complaint_by_id(created_id, access_token) or map_complaint(
+            insert_res.data[0]
+        )
 
     def list_complaints(
         self,
@@ -246,12 +495,7 @@ class SupabaseRepository:
         access_token: str | None = None,
     ) -> tuple[list[ComplaintResponse], int]:
         client = self._client(access_token)
-        query = client.table("complaints").select(
-            "id, resident_id, apartment_id, category, description, priority, "
-            "ai_suggested_priority, status, created_at, updated_at, "
-            "apartments(block, unit_number)",
-            count="exact",
-        )
+        query = client.table("complaints").select(COMPLAINT_SELECT, count="exact")
         if resident_id is not None:
             query = query.eq("resident_id", resident_id)
         if complaint_status is not None:
@@ -264,28 +508,600 @@ class SupabaseRepository:
             .range(offset, offset + limit - 1)
             .execute()
         )
-        items = [_map_complaint(row) for row in (res.data or [])]
-        total = res.count if res.count is not None else len(items)
-        return items, total
+        items = [map_complaint(row) for row in (res.data or [])]
+        return items, (res.count if res.count is not None else len(items))
 
     def get_complaint_by_id(
-        self,
-        complaint_id: str,
-        access_token: str | None = None,
+        self, complaint_id: str, access_token: str | None = None
     ) -> ComplaintResponse | None:
-        client = self._client(access_token)
         res = (
-            client.table("complaints")
-            .select(
-                "id, resident_id, apartment_id, category, description, priority, "
-                "ai_suggested_priority, status, created_at, updated_at, "
-                "apartments(block, unit_number)"
-            )
+            self._client(access_token)
+            .table("complaints")
+            .select(COMPLAINT_SELECT)
             .eq("id", complaint_id)
             .limit(1)
             .execute()
         )
         rows = res.data or []
-        if not rows:
+        return map_complaint(rows[0]) if rows else None
+
+    def update_complaint(
+        self,
+        complaint_id: str,
+        complaint_status: ComplaintStatus | None,
+        priority: ComplaintPriority | None,
+        access_token: str | None = None,
+    ) -> ComplaintResponse | None:
+        updates: dict[str, Any] = {}
+        if complaint_status is not None:
+            updates["status"] = complaint_status.value
+        if priority is not None:
+            updates["priority"] = priority.value
+        if updates:
+            self._client(access_token).table("complaints").update(updates).eq(
+                "id", complaint_id
+            ).execute()
+        return self.get_complaint_by_id(complaint_id, access_token)
+
+    def list_technicians(
+        self, access_token: str | None = None
+    ) -> list[TechnicianResponse]:
+        res = (
+            self._client(access_token)
+            .table("technicians")
+            .select("id, profile_id, skills, availability_status, active, profiles(display_name)")
+            .eq("active", True)
+            .execute()
+        )
+        return [map_technician(r) for r in (res.data or [])]
+
+    def get_technician_by_id(
+        self, technician_id: str, access_token: str | None = None
+    ) -> TechnicianResponse | None:
+        res = (
+            self._client(access_token)
+            .table("technicians")
+            .select("id, profile_id, skills, availability_status, active, profiles(display_name)")
+            .eq("id", technician_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_technician(rows[0]) if rows else None
+
+    def get_technician_by_profile_id(
+        self, profile_id: str, access_token: str | None = None
+    ) -> TechnicianResponse | None:
+        res = (
+            self._client(access_token)
+            .table("technicians")
+            .select("id, profile_id, skills, availability_status, active, profiles(display_name)")
+            .eq("profile_id", profile_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_technician(rows[0]) if rows else None
+
+    def create_work_order(
+        self,
+        complaint_id: str,
+        technician_id: str,
+        assigned_by: str,
+        access_token: str | None = None,
+    ) -> WorkOrderResponse:
+        client = self._client(access_token)
+        try:
+            res = (
+                client.table("work_orders")
+                .insert(
+                    {
+                        "complaint_id": complaint_id,
+                        "technician_id": technician_id,
+                        "assigned_by": assigned_by,
+                        "status": WorkOrderStatus.ASSIGNED.value,
+                    }
+                )
+                .execute()
+            )
+        except Exception as exc:
+            raise ApiError(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An active work order already exists for this complaint.",
+                error_code="DUPLICATE_WORK_ORDER",
+            ) from exc
+
+        if not res.data:
+            raise ApiError(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to create work order.",
+                error_code="WORK_ORDER_CREATE_FAILED",
+            )
+
+        client.table("complaints").update({"status": ComplaintStatus.ASSIGNED.value}).eq(
+            "id", complaint_id
+        ).execute()
+        wo_id = str(res.data[0]["id"])
+        return self.get_work_order_by_id(wo_id, access_token) or map_work_order(res.data[0])
+
+    def list_work_orders(
+        self,
+        technician_id: str | None,
+        work_status: WorkOrderStatus | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[WorkOrderResponse], int]:
+        query = self._client(access_token).table("work_orders").select(
+            WORK_ORDER_SELECT, count="exact"
+        )
+        if technician_id is not None:
+            query = query.eq("technician_id", technician_id)
+        if work_status is not None:
+            query = query.eq("status", work_status.value)
+        res = (
+            query.order("assigned_at", desc=True)
+            .range(offset, offset + limit - 1)
+            .execute()
+        )
+        items = [map_work_order(r) for r in (res.data or [])]
+        return items, (res.count if res.count is not None else len(items))
+
+    def get_work_order_by_id(
+        self, work_order_id: str, access_token: str | None = None
+    ) -> WorkOrderResponse | None:
+        res = (
+            self._client(access_token)
+            .table("work_orders")
+            .select(WORK_ORDER_SELECT)
+            .eq("id", work_order_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_work_order(rows[0]) if rows else None
+
+    def update_work_order_status(
+        self,
+        work_order_id: str,
+        new_status: WorkOrderStatus,
+        resolution_note: str | None,
+        access_token: str | None = None,
+    ) -> WorkOrderResponse | None:
+        client = self._client(access_token)
+        updates: dict[str, Any] = {"status": new_status.value}
+        if resolution_note is not None:
+            updates["resolution_note"] = resolution_note
+        if new_status in (WorkOrderStatus.RESOLVED, WorkOrderStatus.CLOSED):
+            updates["resolved_at"] = datetime.now(timezone.utc).isoformat()
+
+        res = client.table("work_orders").update(updates).eq("id", work_order_id).execute()
+        if not res.data:
             return None
-        return _map_complaint(rows[0])
+        complaint_id = str(res.data[0]["complaint_id"])
+        complaint_status_map = {
+            WorkOrderStatus.IN_PROGRESS: ComplaintStatus.IN_PROGRESS.value,
+            WorkOrderStatus.RESOLVED: ComplaintStatus.RESOLVED.value,
+            WorkOrderStatus.CLOSED: ComplaintStatus.CLOSED.value,
+        }
+        if new_status in complaint_status_map:
+            client.table("complaints").update(
+                {"status": complaint_status_map[new_status]}
+            ).eq("id", complaint_id).execute()
+        return self.get_work_order_by_id(work_order_id, access_token)
+
+    def create_visitor(
+        self,
+        host_apartment_id: str,
+        visitor_name: str,
+        purpose: str,
+        expected_at: datetime,
+        expiry_at: datetime,
+        created_by: str,
+        access_token: str | None = None,
+    ) -> VisitorResponse:
+        res = (
+            self._client(access_token)
+            .table("visitors")
+            .insert(
+                {
+                    "host_apartment_id": host_apartment_id,
+                    "visitor_name": visitor_name,
+                    "purpose": purpose,
+                    "expected_at": expected_at.isoformat(),
+                    "expiry_at": expiry_at.isoformat(),
+                    "status": VisitorStatus.PENDING.value,
+                    "created_by": created_by,
+                }
+            )
+            .execute()
+        )
+        if not res.data:
+            raise ApiError(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to register visitor.",
+                error_code="VISITOR_CREATE_FAILED",
+            )
+        vid = str(res.data[0]["id"])
+        return self.get_visitor_by_id(vid, access_token) or map_visitor(res.data[0])
+
+    def list_visitors(
+        self,
+        host_apartment_ids: list[str] | None,
+        visitor_status: VisitorStatus | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[VisitorResponse], int]:
+        if host_apartment_ids is not None and len(host_apartment_ids) == 0:
+            return [], 0
+        query = self._client(access_token).table("visitors").select(
+            VISITOR_SELECT, count="exact"
+        )
+        if host_apartment_ids is not None:
+            query = query.in_("host_apartment_id", host_apartment_ids)
+        if visitor_status is not None:
+            query = query.eq("status", visitor_status.value)
+        res = (
+            query.order("expected_at", desc=True)
+            .range(offset, offset + limit - 1)
+            .execute()
+        )
+        items = [map_visitor(r) for r in (res.data or [])]
+        return items, (res.count if res.count is not None else len(items))
+
+    def get_visitor_by_id(
+        self, visitor_id: str, access_token: str | None = None
+    ) -> VisitorResponse | None:
+        res = (
+            self._client(access_token)
+            .table("visitors")
+            .select(VISITOR_SELECT)
+            .eq("id", visitor_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_visitor(rows[0]) if rows else None
+
+    def record_visitor_approval(
+        self,
+        visitor_id: str,
+        resident_id: str,
+        decision: ApprovalDecision,
+        expires_at: datetime,
+        note: str | None,
+        access_token: str | None = None,
+    ) -> VisitorResponse:
+        client = self._client(access_token)
+        client.table("visitor_approvals").insert(
+            {
+                "visitor_id": visitor_id,
+                "resident_id": resident_id,
+                "decision": decision.value,
+                "expires_at": expires_at.isoformat(),
+                "note": note,
+            }
+        ).execute()
+        new_status = (
+            VisitorStatus.APPROVED.value
+            if decision == ApprovalDecision.APPROVED
+            else VisitorStatus.REJECTED.value
+        )
+        client.table("visitors").update({"status": new_status}).eq("id", visitor_id).execute()
+        updated = self.get_visitor_by_id(visitor_id, access_token)
+        if not updated:
+            raise ApiError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Visitor not found.",
+                error_code="VISITOR_NOT_FOUND",
+            )
+        return updated
+
+    def record_visitor_gate_event(
+        self,
+        visitor_id: str,
+        guard_profile_id: str,
+        event_type: str,
+        new_visitor_status: VisitorStatus,
+        access_token: str | None = None,
+    ) -> VisitorEntryLogResponse:
+        client = self._client(access_token)
+        log_res = (
+            client.table("visitor_entry_logs")
+            .insert(
+                {
+                    "visitor_id": visitor_id,
+                    "guard_profile_id": guard_profile_id,
+                    "event_type": event_type,
+                }
+            )
+            .execute()
+        )
+        client.table("visitors").update({"status": new_visitor_status.value}).eq(
+            "id", visitor_id
+        ).execute()
+        return map_visitor_entry_log(log_res.data[0])
+
+    def create_grocery_request(
+        self,
+        resident_id: str,
+        apartment_id: str,
+        product: str,
+        quantity: float,
+        unit: str,
+        requested_for: date,
+        access_token: str | None = None,
+    ) -> GroceryRequestResponse:
+        client = self._client(access_token)
+        res = (
+            client.table("grocery_requests")
+            .insert(
+                {
+                    "resident_id": resident_id,
+                    "apartment_id": apartment_id,
+                    "product": product,
+                    "quantity": quantity,
+                    "unit": unit,
+                    "requested_for": requested_for.isoformat(),
+                    "status": "open",
+                }
+            )
+            .execute()
+        )
+        rid = str(res.data[0]["id"])
+        fetched = (
+            client.table("grocery_requests")
+            .select(GROCERY_SELECT)
+            .eq("id", rid)
+            .limit(1)
+            .execute()
+        )
+        return map_grocery_request(fetched.data[0] if fetched.data else res.data[0])
+
+    def list_grocery_requests(
+        self,
+        resident_id: str | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[GroceryRequestResponse], int]:
+        query = self._client(access_token).table("grocery_requests").select(
+            GROCERY_SELECT, count="exact"
+        )
+        if resident_id is not None:
+            query = query.eq("resident_id", resident_id)
+        res = (
+            query.order("created_at", desc=True)
+            .range(offset, offset + limit - 1)
+            .execute()
+        )
+        items = [map_grocery_request(r) for r in (res.data or [])]
+        return items, (res.count if res.count is not None else len(items))
+
+    def list_vendors(self, access_token: str | None = None) -> list[VendorResponse]:
+        res = (
+            self._client(access_token)
+            .table("vendors")
+            .select("id, name, location_area, contact, source, active")
+            .eq("active", True)
+            .order("name")
+            .execute()
+        )
+        return [map_vendor(r) for r in (res.data or [])]
+
+    def list_vendor_quotes(
+        self, vendor_id: str, access_token: str | None = None
+    ) -> list[VendorQuoteResponse]:
+        res = (
+            self._client(access_token)
+            .table("vendor_quotes")
+            .select("id, vendor_id, product, unit, price, availability, quote_time, source_type")
+            .eq("vendor_id", vendor_id)
+            .order("product")
+            .execute()
+        )
+        return [map_vendor_quote(r) for r in (res.data or [])]
+
+    def list_group_orders(
+        self, resident_id: str | None, access_token: str | None = None
+    ) -> list[GroupOrderResponse]:
+        res = (
+            self._client(access_token)
+            .table("group_orders")
+            .select(GROUP_ORDER_SELECT)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        orders = [map_group_order(r) for r in (res.data or [])]
+        if resident_id is not None:
+            orders = [
+                o
+                for o in orders
+                if any(p.resident_id == resident_id for p in o.participants)
+            ]
+        return orders
+
+    def get_group_order_by_id(
+        self, order_id: str, access_token: str | None = None
+    ) -> GroupOrderResponse | None:
+        res = (
+            self._client(access_token)
+            .table("group_orders")
+            .select(GROUP_ORDER_SELECT)
+            .eq("id", order_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_group_order(rows[0]) if rows else None
+
+    def record_group_order_decision(
+        self,
+        order_id: str,
+        resident_id: str,
+        decision: ParticipantApprovalDecision,
+        access_token: str | None = None,
+    ) -> GroupOrderResponse:
+        client = self._client(access_token)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        client.table("order_participants").update(
+            {
+                "approval_status": decision.value,
+                "approved_at": now_iso if decision == ParticipantApprovalDecision.APPROVED else None,
+            }
+        ).eq("group_order_id", order_id).eq("resident_id", resident_id).execute()
+
+        order = self.get_group_order_by_id(order_id, access_token)
+        if not order:
+            raise ApiError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Group order not found.",
+                error_code="GROUP_ORDER_NOT_FOUND",
+            )
+
+        statuses = {p.approval_status for p in order.participants}
+        if "rejected" in statuses:
+            client.table("group_orders").update({"approval_status": "rejected"}).eq(
+                "id", order_id
+            ).execute()
+        elif statuses and statuses == {"approved"}:
+            client.table("group_orders").update(
+                {
+                    "approval_status": "approved",
+                    "proposal_status": "approved",
+                    "order_status": "placed",
+                }
+            ).eq("id", order_id).execute()
+
+        return self.get_group_order_by_id(order_id, access_token) or order
+
+    def list_facilities(
+        self, access_token: str | None = None
+    ) -> list[FacilityResponse]:
+        res = (
+            self._client(access_token)
+            .table("facilities")
+            .select("id, name, description, capacity, opening_hours, booking_duration_minutes, active")
+            .eq("active", True)
+            .order("name")
+            .execute()
+        )
+        return [map_facility(r) for r in (res.data or [])]
+
+    def get_facility_by_id(
+        self, facility_id: str, access_token: str | None = None
+    ) -> FacilityResponse | None:
+        res = (
+            self._client(access_token)
+            .table("facilities")
+            .select("id, name, description, capacity, opening_hours, booking_duration_minutes, active")
+            .eq("id", facility_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_facility(rows[0]) if rows else None
+
+    def list_confirmed_bookings_for_window(
+        self,
+        facility_id: str,
+        window_start: datetime,
+        window_end: datetime,
+        access_token: str | None = None,
+    ) -> list[BookingResponse]:
+        res = (
+            self._client(access_token)
+            .table("bookings")
+            .select(BOOKING_SELECT)
+            .eq("facility_id", facility_id)
+            .eq("status", BookingStatus.CONFIRMED.value)
+            .lt("start_at", window_end.isoformat())
+            .gt("end_at", window_start.isoformat())
+            .order("start_at")
+            .execute()
+        )
+        return [map_booking(r) for r in (res.data or [])]
+
+    def create_booking(
+        self,
+        facility_id: str,
+        resident_id: str,
+        start_at: datetime,
+        end_at: datetime,
+        purpose: str | None,
+        access_token: str | None = None,
+    ) -> BookingResponse:
+        client = self._client(access_token)
+        try:
+            res = (
+                client.table("bookings")
+                .insert(
+                    {
+                        "facility_id": facility_id,
+                        "resident_id": resident_id,
+                        "start_at": start_at.isoformat(),
+                        "end_at": end_at.isoformat(),
+                        "purpose": purpose,
+                        "status": BookingStatus.CONFIRMED.value,
+                    }
+                )
+                .execute()
+            )
+        except Exception as exc:
+            raise ApiError(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Selected time slot overlaps an existing confirmed booking.",
+                error_code="BOOKING_CONFLICT",
+            ) from exc
+
+        if not res.data:
+            raise ApiError(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to save booking.",
+                error_code="BOOKING_CREATE_FAILED",
+            )
+        bid = str(res.data[0]["id"])
+        return self.get_booking_by_id(bid, access_token) or map_booking(res.data[0])
+
+    def list_bookings(
+        self,
+        resident_id: str | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[BookingResponse], int]:
+        query = self._client(access_token).table("bookings").select(
+            BOOKING_SELECT, count="exact"
+        )
+        if resident_id is not None:
+            query = query.eq("resident_id", resident_id)
+        res = (
+            query.order("start_at", desc=True)
+            .range(offset, offset + limit - 1)
+            .execute()
+        )
+        items = [map_booking(r) for r in (res.data or [])]
+        return items, (res.count if res.count is not None else len(items))
+
+    def get_booking_by_id(
+        self, booking_id: str, access_token: str | None = None
+    ) -> BookingResponse | None:
+        res = (
+            self._client(access_token)
+            .table("bookings")
+            .select(BOOKING_SELECT)
+            .eq("id", booking_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_booking(rows[0]) if rows else None
+
+    def cancel_booking(
+        self, booking_id: str, access_token: str | None = None
+    ) -> BookingResponse | None:
+        self._client(access_token).table("bookings").update(
+            {"status": BookingStatus.CANCELLED.value}
+        ).eq("id", booking_id).execute()
+        return self.get_booking_by_id(booking_id, access_token)

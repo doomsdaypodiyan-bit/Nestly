@@ -43,3 +43,23 @@ def test_profile_alias_returns_admin_role(client: TestClient) -> None:
     )
     assert response.status_code == 200
     assert response.json()["role"] == "admin"
+
+
+def test_profile_update_allows_display_name_and_blocks_role_field(
+    client: TestClient,
+) -> None:
+    bad = client.patch(
+        "/api/profile",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={"role": "admin"},
+    )
+    assert bad.status_code == 422
+
+    ok = client.patch(
+        "/api/profile",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={"display_name": "Aarav M.", "phone": "+1-555-9999"},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["display_name"] == "Aarav M."
+    assert ok.json()["role"] == "resident"

@@ -1,12 +1,79 @@
-import { useCallback, useEffect, useState } from 'react'
-import { AlertCircle, Home, Shield } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  AlertCircle,
+  Calendar,
+  DoorOpen,
+  Home,
+  ShoppingBasket,
+  User,
+  Wrench,
+} from 'lucide-react'
 import { AuthForm } from './components/AuthForm'
 import { ComplaintForm } from './components/ComplaintForm'
 import { ComplaintList } from './components/ComplaintList'
+import { FacilitiesPanel } from './components/FacilitiesPanel'
+import { GroceryPanel } from './components/GroceryPanel'
+import { MaintenancePanel } from './components/MaintenancePanel'
 import { Navbar } from './components/Navbar'
-import { ApiClientError, fetchComplaints, fetchCurrentUser } from './lib/api'
+import { ProfilePanel } from './components/ProfilePanel'
+import { VisitorsPanel } from './components/VisitorsPanel'
+import {
+  ApiClientError,
+  fetchApartments,
+  fetchBookings,
+  fetchComplaints,
+  fetchCurrentUser,
+  fetchFacilities,
+  fetchGroceryRequests,
+  fetchGroupOrders,
+  fetchTechnicians,
+  fetchVendors,
+  fetchVisitors,
+  fetchWorkOrders,
+} from './lib/api'
 import { supabase } from './lib/supabase'
-import type { Complaint, CurrentUser } from './types/nestly'
+import type {
+  ApartmentRecord,
+  Booking,
+  Complaint,
+  CurrentUser,
+  Facility,
+  GroceryRequest,
+  GroupOrder,
+  Technician,
+  UserRole,
+  Vendor,
+  Visitor,
+  WorkOrder,
+} from './types/nestly'
+
+type TabKey = 'complaints' | 'visitors' | 'grocery' | 'facilities' | 'work_orders' | 'profile'
+
+const ROLE_TABS: Record<UserRole, { key: TabKey; label: string }[]> = {
+  resident: [
+    { key: 'complaints', label: 'Complaints' },
+    { key: 'visitors', label: 'Visitors' },
+    { key: 'grocery', label: 'Grocery & Orders' },
+    { key: 'facilities', label: 'Facilities' },
+    { key: 'profile', label: 'Profile' },
+  ],
+  admin: [
+    { key: 'complaints', label: 'Complaints' },
+    { key: 'work_orders', label: 'Maintenance Dispatch' },
+    { key: 'visitors', label: 'Visitors' },
+    { key: 'grocery', label: 'Grocery & Orders' },
+    { key: 'facilities', label: 'Facilities' },
+    { key: 'profile', label: 'Profile' },
+  ],
+  security: [
+    { key: 'visitors', label: 'Security Gate' },
+    { key: 'profile', label: 'Profile' },
+  ],
+  technician: [
+    { key: 'work_orders', label: 'Assigned Work Orders' },
+    { key: 'profile', label: 'Profile' },
+  ],
+}
 
 export function App() {
   const [accessToken, setAccessToken] = useState<string | null>(null)
@@ -15,90 +82,113 @@ export function App() {
   const [profileError, setProfileError] = useState<string | null>(null)
   const [loadingProfile, setLoadingProfile] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const [activeTab, setActiveTab] = useState<TabKey>('complaints')
 
+  const [apartments, setApartments] = useState<ApartmentRecord[]>([])
   const [complaints, setComplaints] = useState<Complaint[]>([])
-  const [loadingComplaints, setLoadingComplaints] = useState(false)
-  const [complaintsError, setComplaintsError] = useState<string | null>(null)
+  const [technicians, setTechnicians] = useState<Technician[]>([])
+  const [workOrders, setWorkOrders] = useState<WorkOrder[]>([])
+  const [visitors, setVisitors] = useState<Visitor[]>([])
+  const [groceryRequests, setGroceryRequests] = useState<GroceryRequest[]>([])
+  const [vendors, setVendors] = useState<Vendor[]>([])
+  const [groupOrders, setGroupOrders] = useState<GroupOrder[]>([])
+  const [facilities, setFacilities] = useState<Facility[]>([])
+  const [bookings, setBookings] = useState<Booking[]>([])
+
+  const [loadingDomain, setLoadingDomain] = useState(false)
+  const [domainError, setDomainError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!supabase) {
       setAuthReady(true)
       return
     }
-
     supabase.auth.getSession().then(({ data }) => {
       setAccessToken(data.session?.access_token ?? null)
       setAuthReady(true)
     })
-
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       setAccessToken(session?.access_token ?? null)
       if (!session) {
         setUser(null)
         setComplaints([])
+        setVisitors([])
+        setWorkOrders([])
+        setGroceryRequests([])
+        setGroupOrders([])
+        setBookings([])
         setProfileError(null)
       }
     })
-
     return () => {
       listener.subscription.unsubscribe()
     }
   }, [])
 
-  const loadProfileAndComplaints = useCallback(async (token: string) => {
-    setLoadingProfile(true)
-    setProfileError(null)
+  const refreshRoleData = useCallback(async (token: string, actor: CurrentUser) => {
+    setLoadingDomain(true)
+    setDomainError(null)
     try {
-      const profile = await fetchCurrentUser(token)
-      setUser(profile)
-
-      if (profile.role === 'resident' || profile.role === 'admin') {
-        setLoadingComplaints(true)
-        setComplaintsError(null)
-        try {
-          const list = await fetchComplaints(token)
-          setComplaints(list.items)
-        } catch (err) {
-          setComplaintsError(
-            err instanceof ApiClientError ? err.message : 'Failed to load complaints.',
-          )
-        } finally {
-          setLoadingComplaints(false)
-        }
+      const tasks: Promise<unknown>[] = []
+      if (actor.role === 'resident' || actor.role === 'admin' || actor.role === 'security') {
+        tasks.push(fetchApartments(token).then(setApartments))
+        tasks.push(fetchVisitors(token).then((r) => setVisitors(r.items)))
       }
+      if (actor.role === 'resident' || actor.role === 'admin') {
+        tasks.push(fetchComplaints(token).then((r) => setComplaints(r.items)))
+        tasks.push(fetchGroceryRequests(token).then((r) => setGroceryRequests(r.items)))
+        tasks.push(fetchVendors(token).then(setVendors))
+        tasks.push(fetchGroupOrders(token).then(setGroupOrders))
+        tasks.push(fetchFacilities(token).then(setFacilities))
+        tasks.push(fetchBookings(token).then((r) => setBookings(r.items)))
+      }
+      if (actor.role === 'admin' || actor.role === 'technician') {
+        tasks.push(fetchTechnicians(token).then(setTechnicians))
+        tasks.push(fetchWorkOrders(token).then((r) => setWorkOrders(r.items)))
+      }
+      await Promise.all(tasks)
     } catch (err) {
-      setUser(null)
-      setProfileError(
+      setDomainError(
         err instanceof ApiClientError
           ? err.message
-          : `Could not verify session with FastAPI backend (${err instanceof Error ? err.message : 'network error'}).`,
+          : 'Some workspace data could not be loaded. Check Week 2 SQL migrations.',
       )
     } finally {
-      setLoadingProfile(false)
+      setLoadingDomain(false)
     }
   }, [])
 
+  const loadWorkspace = useCallback(
+    async (token: string) => {
+      setLoadingProfile(true)
+      setProfileError(null)
+      try {
+        const profile = await fetchCurrentUser(token)
+        setUser(profile)
+        const defaultTab = ROLE_TABS[profile.role][0].key
+        setActiveTab((prev) =>
+          ROLE_TABS[profile.role].some((t) => t.key === prev) ? prev : defaultTab,
+        )
+        await refreshRoleData(token, profile)
+      } catch (err) {
+        setUser(null)
+        setProfileError(
+          err instanceof ApiClientError
+            ? err.message
+            : `Could not verify session with FastAPI backend (${err instanceof Error ? err.message : 'network error'}).`,
+        )
+      } finally {
+        setLoadingProfile(false)
+      }
+    },
+    [refreshRoleData],
+  )
+
   useEffect(() => {
     if (accessToken) {
-      void loadProfileAndComplaints(accessToken)
+      void loadWorkspace(accessToken)
     }
-  }, [accessToken, loadProfileAndComplaints])
-
-  async function handleRefreshComplaints() {
-    if (!accessToken) return
-    setLoadingComplaints(true)
-    setComplaintsError(null)
-    try {
-      const list = await fetchComplaints(accessToken)
-      setComplaints(list.items)
-    } catch (err) {
-      setComplaintsError(
-        err instanceof ApiClientError ? err.message : 'Failed to refresh complaints.',
-      )
-    } finally {
-      setLoadingComplaints(false)
-    }
-  }
+  }, [accessToken, loadWorkspace])
 
   async function handleSignOut() {
     if (!supabase) return
@@ -109,6 +199,8 @@ export function App() {
       setSigningOut(false)
     }
   }
+
+  const tabs = useMemo(() => (user ? ROLE_TABS[user.role] : []), [user])
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -133,7 +225,7 @@ export function App() {
                 <div className="mt-4 flex gap-2">
                   <button
                     type="button"
-                    onClick={() => void loadProfileAndComplaints(accessToken)}
+                    onClick={() => void loadWorkspace(accessToken)}
                     className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white"
                   >
                     Retry
@@ -158,8 +250,9 @@ export function App() {
                     Welcome back, {user.display_name}
                   </h1>
                   <p className="mt-1 text-sm text-slate-500">
-                    Sprint 1 vertical slice · Authenticated role:{' '}
-                    <span className="font-medium capitalize text-slate-800">{user.role}</span>
+                    Role:{' '}
+                    <span className="font-medium capitalize text-slate-800">{user.role}</span> ·
+                    Week 2 Core Domains
                   </p>
                 </div>
 
@@ -177,52 +270,142 @@ export function App() {
                   </div>
                 )}
               </div>
-            </section>
 
-            {user.role === 'resident' && (
-              <>
-                <ComplaintForm
-                  accessToken={accessToken}
-                  apartments={user.apartments}
-                  onCreated={(created) => setComplaints((prev) => [created, ...prev])}
-                />
-                <ComplaintList
-                  role={user.role}
-                  complaints={complaints}
-                  loading={loadingComplaints}
-                  error={complaintsError}
-                  onRefresh={() => void handleRefreshComplaints()}
-                />
-              </>
-            )}
-
-            {user.role === 'admin' && (
-              <ComplaintList
-                role={user.role}
-                complaints={complaints}
-                loading={loadingComplaints}
-                error={complaintsError}
-                onRefresh={() => void handleRefreshComplaints()}
-              />
-            )}
-
-            {(user.role === 'security' || user.role === 'technician') && (
-              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <div className="flex items-start gap-3">
-                  <Shield className="mt-0.5 h-5 w-5 text-slate-700" />
-                  <div>
-                    <h2 className="text-base font-semibold text-slate-900">
-                      {user.role === 'security' ? 'Security Desk' : 'Technician'} workspace
-                    </h2>
-                    <p className="mt-1 text-sm text-slate-600">
-                      Your role is authenticated and enforced server-side. Resident complaint
-                      endpoints are intentionally restricted for this role; dedicated{' '}
-                      {user.role === 'security' ? 'visitor gate' : 'work-order'} screens arrive in
-                      Sprint 2 &amp; Week 4–5.
+              {(user.role === 'resident' || user.role === 'admin') && (
+                <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                      <Wrench className="h-3.5 w-3.5" /> Complaints
+                    </div>
+                    <p className="mt-1 text-xl font-semibold text-slate-900">{complaints.length}</p>
+                  </div>
+                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                      <DoorOpen className="h-3.5 w-3.5" /> Visitors
+                    </div>
+                    <p className="mt-1 text-xl font-semibold text-slate-900">{visitors.length}</p>
+                  </div>
+                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                      <ShoppingBasket className="h-3.5 w-3.5" /> Grocery &amp; Orders
+                    </div>
+                    <p className="mt-1 text-xl font-semibold text-slate-900">
+                      {groceryRequests.length + groupOrders.length}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                      <Calendar className="h-3.5 w-3.5" /> Bookings
+                    </div>
+                    <p className="mt-1 text-xl font-semibold text-slate-900">
+                      {bookings.filter((b) => b.status === 'confirmed').length}
                     </p>
                   </div>
                 </div>
-              </section>
+              )}
+
+              <nav className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+                {tabs.map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setActiveTab(tab.key)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+                      activeTab === tab.key
+                        ? 'bg-slate-900 text-white'
+                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {tab.key === 'profile' && <User className="h-3.5 w-3.5" />}
+                    {tab.label}
+                  </button>
+                ))}
+              </nav>
+            </section>
+
+            {domainError && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{domainError}</span>
+              </div>
+            )}
+
+            {activeTab === 'complaints' && (user.role === 'resident' || user.role === 'admin') && (
+              <div className="space-y-6">
+                {user.role === 'resident' && (
+                  <ComplaintForm
+                    accessToken={accessToken}
+                    apartments={user.apartments}
+                    onCreated={(created) => setComplaints((prev) => [created, ...prev])}
+                  />
+                )}
+                <ComplaintList
+                  role={user.role}
+                  complaints={complaints}
+                  loading={loadingDomain}
+                  error={null}
+                  onRefresh={() => void refreshRoleData(accessToken, user)}
+                />
+              </div>
+            )}
+
+            {activeTab === 'work_orders' && (user.role === 'admin' || user.role === 'technician') && (
+              <MaintenancePanel
+                accessToken={accessToken}
+                user={user}
+                complaints={complaints}
+                technicians={technicians}
+                workOrders={workOrders}
+                loading={loadingDomain}
+                error={null}
+                onRefresh={() => void refreshRoleData(accessToken, user)}
+              />
+            )}
+
+            {activeTab === 'visitors' &&
+              (user.role === 'resident' || user.role === 'admin' || user.role === 'security') && (
+                <VisitorsPanel
+                  accessToken={accessToken}
+                  user={user}
+                  apartments={apartments}
+                  visitors={visitors}
+                  loading={loadingDomain}
+                  error={null}
+                  onRefresh={() => void refreshRoleData(accessToken, user)}
+                />
+              )}
+
+            {activeTab === 'grocery' && (user.role === 'resident' || user.role === 'admin') && (
+              <GroceryPanel
+                accessToken={accessToken}
+                user={user}
+                requests={groceryRequests}
+                vendors={vendors}
+                groupOrders={groupOrders}
+                loading={loadingDomain}
+                error={null}
+                onRefresh={() => void refreshRoleData(accessToken, user)}
+              />
+            )}
+
+            {activeTab === 'facilities' && (user.role === 'resident' || user.role === 'admin') && (
+              <FacilitiesPanel
+                accessToken={accessToken}
+                user={user}
+                facilities={facilities}
+                bookings={bookings}
+                loading={loadingDomain}
+                error={null}
+                onRefresh={() => void refreshRoleData(accessToken, user)}
+              />
+            )}
+
+            {activeTab === 'profile' && (
+              <ProfilePanel
+                accessToken={accessToken}
+                user={user}
+                onUpdated={(updated) => setUser(updated)}
+              />
             )}
           </div>
         ) : null}

@@ -1,7 +1,7 @@
-"""Shared pytest fixtures for Nestly Sprint 1 API and authorization tests."""
+"""Shared pytest fixtures for Nestly Sprint 1 & Week 2 API and authorization tests."""
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -11,12 +11,32 @@ from app.api.deps import get_repository, get_token_verifier
 from app.core.config import Settings
 from app.core.security import ApiError, AuthenticatedIdentity
 from app.main import create_app
-from app.schemas.auth import ApartmentSummary, CurrentUserResponse, UserRole
+from app.schemas.auth import ApartmentRecord, ApartmentSummary, CurrentUserResponse, UserRole
 from app.schemas.complaint import (
     ComplaintCategory,
     ComplaintPriority,
     ComplaintResponse,
     ComplaintStatus,
+    TechnicianResponse,
+    WorkOrderResponse,
+    WorkOrderStatus,
+)
+from app.schemas.facility import BookingResponse, BookingStatus, FacilityResponse
+from app.schemas.grocery import (
+    GroceryRequestResponse,
+    GroceryRequestStatus,
+    GroupOrderItemResponse,
+    GroupOrderResponse,
+    OrderParticipantResponse,
+    ParticipantApprovalDecision,
+    VendorQuoteResponse,
+    VendorResponse,
+)
+from app.schemas.visitor import (
+    ApprovalDecision,
+    VisitorEntryLogResponse,
+    VisitorResponse,
+    VisitorStatus,
 )
 
 APT_A101 = "11111111-1111-4111-8111-111111111101"
@@ -26,6 +46,10 @@ RESIDENT_2_ID = "bbbb2222-2222-4222-8222-222222222222"
 ADMIN_ID = "cccc3333-3333-4333-8333-333333333333"
 SECURITY_ID = "dddd4444-4444-4444-8444-444444444444"
 TECHNICIAN_ID = "eeee5555-5555-4555-8555-555555555555"
+TECH_RECORD_ID = "ffff6666-6666-4666-8666-666666666666"
+VENDOR_1_ID = "33333333-3333-4333-8333-333333333101"
+FACILITY_TENNIS_ID = "22222222-2222-4222-8222-222222222102"
+GROUP_ORDER_1_ID = "44444444-4444-4444-8444-444444444101"
 
 
 @dataclass
@@ -35,28 +59,70 @@ class InMemoryTestRepository:
     profiles: dict[str, CurrentUserResponse] = field(default_factory=dict)
     apartments: dict[str, ApartmentSummary] = field(default_factory=dict)
     complaints: list[ComplaintResponse] = field(default_factory=list)
+    technicians: list[TechnicianResponse] = field(default_factory=list)
+    work_orders: list[WorkOrderResponse] = field(default_factory=list)
+    visitors: list[VisitorResponse] = field(default_factory=list)
+    visitor_logs: list[VisitorEntryLogResponse] = field(default_factory=list)
+    grocery_requests: list[GroceryRequestResponse] = field(default_factory=list)
+    vendors: list[VendorResponse] = field(default_factory=list)
+    vendor_quotes: list[VendorQuoteResponse] = field(default_factory=list)
+    group_orders: list[GroupOrderResponse] = field(default_factory=list)
+    facilities: list[FacilityResponse] = field(default_factory=list)
+    bookings: list[BookingResponse] = field(default_factory=list)
 
     def get_user_profile(
-        self,
-        user_id: str,
-        email: str | None,
-        access_token: str | None = None,
+        self, user_id: str, email: str | None, access_token: str | None = None
     ) -> CurrentUserResponse | None:
         profile = self.profiles.get(user_id)
         if profile is None:
             return None
         return profile.model_copy(update={"email": email or profile.email})
 
-    def is_active_resident_of(
+    def update_user_profile(
         self,
         user_id: str,
-        apartment_id: str,
+        email: str | None,
+        display_name: str | None,
+        phone: str | None,
         access_token: str | None = None,
-    ) -> bool:
+    ) -> CurrentUserResponse | None:
         profile = self.profiles.get(user_id)
         if profile is None:
-            return False
-        return any(apt.id == apartment_id for apt in profile.apartments)
+            return None
+        updates = {}
+        if display_name is not None:
+            updates["display_name"] = display_name.strip()
+        if phone is not None:
+            updates["phone"] = phone.strip() or None
+        updated = profile.model_copy(update=updates)
+        self.profiles[user_id] = updated
+        return updated
+
+    def list_apartments(
+        self, resident_id: str | None = None, access_token: str | None = None
+    ) -> list[ApartmentRecord]:
+        if resident_id is None:
+            return [
+                ApartmentRecord(
+                    id=a.id, block=a.block, unit_number=a.unit_number, status=a.status
+                )
+                for a in self.apartments.values()
+            ]
+        profile = self.profiles.get(resident_id)
+        if not profile:
+            return []
+        return [
+            ApartmentRecord(
+                id=a.id, block=a.block, unit_number=a.unit_number, status=a.status
+            )
+            for a in profile.apartments
+        ]
+
+    def is_active_resident_of(
+        self, user_id: str, apartment_id: str, access_token: str | None = None
+    ) -> bool:
+        profile = self.profiles.get(user_id)
+        return bool(profile and any(apt.id == apartment_id for apt in profile.apartments))
 
     def create_complaint(
         self,
@@ -102,17 +168,389 @@ class InMemoryTestRepository:
             filtered = [c for c in filtered if c.status == complaint_status]
         if category is not None:
             filtered = [c for c in filtered if c.category == category]
-        total = len(filtered)
-        return filtered[offset : offset + limit], total
+        return filtered[offset : offset + limit], len(filtered)
 
     def get_complaint_by_id(
+        self, complaint_id: str, access_token: str | None = None
+    ) -> ComplaintResponse | None:
+        return next((c for c in self.complaints if c.id == complaint_id), None)
+
+    def update_complaint(
         self,
         complaint_id: str,
+        complaint_status: ComplaintStatus | None,
+        priority: ComplaintPriority | None,
         access_token: str | None = None,
     ) -> ComplaintResponse | None:
-        for item in self.complaints:
-            if item.id == complaint_id:
-                return item
+        for idx, comp in enumerate(self.complaints):
+            if comp.id == complaint_id:
+                updates = {"updated_at": datetime.now(timezone.utc)}
+                if complaint_status is not None:
+                    updates["status"] = complaint_status
+                if priority is not None:
+                    updates["priority"] = priority
+                updated = comp.model_copy(update=updates)
+                self.complaints[idx] = updated
+                return updated
+        return None
+
+    def list_technicians(self, access_token: str | None = None) -> list[TechnicianResponse]:
+        return [t for t in self.technicians if t.active]
+
+    def get_technician_by_id(
+        self, technician_id: str, access_token: str | None = None
+    ) -> TechnicianResponse | None:
+        return next((t for t in self.technicians if t.id == technician_id), None)
+
+    def get_technician_by_profile_id(
+        self, profile_id: str, access_token: str | None = None
+    ) -> TechnicianResponse | None:
+        return next((t for t in self.technicians if t.profile_id == profile_id), None)
+
+    def create_work_order(
+        self,
+        complaint_id: str,
+        technician_id: str,
+        assigned_by: str,
+        access_token: str | None = None,
+    ) -> WorkOrderResponse:
+        if any(
+            w.complaint_id == complaint_id
+            and w.status in (WorkOrderStatus.ASSIGNED, WorkOrderStatus.IN_PROGRESS)
+            for w in self.work_orders
+        ):
+            raise ApiError(
+                status_code=409,
+                detail="An active work order already exists for this complaint.",
+                error_code="DUPLICATE_WORK_ORDER",
+            )
+        comp = self.get_complaint_by_id(complaint_id)
+        tech = self.get_technician_by_id(technician_id)
+        wo = WorkOrderResponse(
+            id=str(uuid4()),
+            complaint_id=complaint_id,
+            technician_id=technician_id,
+            technician_name=tech.display_name if tech else None,
+            assigned_by=assigned_by,
+            status=WorkOrderStatus.ASSIGNED,
+            assigned_at=datetime.now(timezone.utc),
+            complaint_description=comp.description if comp else None,
+            complaint_category=comp.category if comp else None,
+            apartment_label=comp.apartment_label if comp else None,
+        )
+        self.work_orders.insert(0, wo)
+        self.update_complaint(complaint_id, ComplaintStatus.ASSIGNED, None)
+        return wo
+
+    def list_work_orders(
+        self,
+        technician_id: str | None,
+        work_status: WorkOrderStatus | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[WorkOrderResponse], int]:
+        filtered = self.work_orders
+        if technician_id is not None:
+            filtered = [w for w in filtered if w.technician_id == technician_id]
+        if work_status is not None:
+            filtered = [w for w in filtered if w.status == work_status]
+        return filtered[offset : offset + limit], len(filtered)
+
+    def get_work_order_by_id(
+        self, work_order_id: str, access_token: str | None = None
+    ) -> WorkOrderResponse | None:
+        return next((w for w in self.work_orders if w.id == work_order_id), None)
+
+    def update_work_order_status(
+        self,
+        work_order_id: str,
+        new_status: WorkOrderStatus,
+        resolution_note: str | None,
+        access_token: str | None = None,
+    ) -> WorkOrderResponse | None:
+        for idx, wo in enumerate(self.work_orders):
+            if wo.id == work_order_id:
+                updates: dict = {"status": new_status}
+                if resolution_note is not None:
+                    updates["resolution_note"] = resolution_note
+                if new_status in (WorkOrderStatus.RESOLVED, WorkOrderStatus.CLOSED):
+                    updates["resolved_at"] = datetime.now(timezone.utc)
+                updated = wo.model_copy(update=updates)
+                self.work_orders[idx] = updated
+                return updated
+        return None
+
+    def create_visitor(
+        self,
+        host_apartment_id: str,
+        visitor_name: str,
+        purpose: str,
+        expected_at: datetime,
+        expiry_at: datetime,
+        created_by: str,
+        access_token: str | None = None,
+    ) -> VisitorResponse:
+        now = datetime.now(timezone.utc)
+        apt = self.apartments.get(host_apartment_id)
+        v = VisitorResponse(
+            id=str(uuid4()),
+            host_apartment_id=host_apartment_id,
+            apartment_label=f"Block {apt.block} · {apt.unit_number}" if apt else None,
+            visitor_name=visitor_name,
+            purpose=purpose,
+            expected_at=expected_at,
+            expiry_at=expiry_at,
+            status=VisitorStatus.PENDING,
+            created_by=created_by,
+            created_at=now,
+            updated_at=now,
+        )
+        self.visitors.insert(0, v)
+        return v
+
+    def list_visitors(
+        self,
+        host_apartment_ids: list[str] | None,
+        visitor_status: VisitorStatus | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[VisitorResponse], int]:
+        filtered = self.visitors
+        if host_apartment_ids is not None:
+            filtered = [v for v in filtered if v.host_apartment_id in host_apartment_ids]
+        if visitor_status is not None:
+            filtered = [v for v in filtered if v.status == visitor_status]
+        return filtered[offset : offset + limit], len(filtered)
+
+    def get_visitor_by_id(
+        self, visitor_id: str, access_token: str | None = None
+    ) -> VisitorResponse | None:
+        return next((v for v in self.visitors if v.id == visitor_id), None)
+
+    def record_visitor_approval(
+        self,
+        visitor_id: str,
+        resident_id: str,
+        decision: ApprovalDecision,
+        expires_at: datetime,
+        note: str | None,
+        access_token: str | None = None,
+    ) -> VisitorResponse:
+        new_status = (
+            VisitorStatus.APPROVED
+            if decision == ApprovalDecision.APPROVED
+            else VisitorStatus.REJECTED
+        )
+        for idx, v in enumerate(self.visitors):
+            if v.id == visitor_id:
+                updated = v.model_copy(
+                    update={"status": new_status, "updated_at": datetime.now(timezone.utc)}
+                )
+                self.visitors[idx] = updated
+                return updated
+        raise ApiError(status_code=404, detail="Visitor not found.", error_code="VISITOR_NOT_FOUND")
+
+    def record_visitor_gate_event(
+        self,
+        visitor_id: str,
+        guard_profile_id: str,
+        event_type: str,
+        new_visitor_status: VisitorStatus,
+        access_token: str | None = None,
+    ) -> VisitorEntryLogResponse:
+        for idx, v in enumerate(self.visitors):
+            if v.id == visitor_id:
+                self.visitors[idx] = v.model_copy(update={"status": new_visitor_status})
+        log = VisitorEntryLogResponse(
+            id=str(uuid4()),
+            visitor_id=visitor_id,
+            guard_profile_id=guard_profile_id,
+            event_type=event_type,
+            event_at=datetime.now(timezone.utc),
+        )
+        self.visitor_logs.append(log)
+        return log
+
+    def create_grocery_request(
+        self,
+        resident_id: str,
+        apartment_id: str,
+        product: str,
+        quantity: float,
+        unit: str,
+        requested_for: date,
+        access_token: str | None = None,
+    ) -> GroceryRequestResponse:
+        now = datetime.now(timezone.utc)
+        apt = self.apartments.get(apartment_id)
+        item = GroceryRequestResponse(
+            id=str(uuid4()),
+            resident_id=resident_id,
+            apartment_id=apartment_id,
+            apartment_label=f"Block {apt.block} · {apt.unit_number}" if apt else None,
+            product=product,
+            quantity=quantity,
+            unit=unit,
+            requested_for=requested_for,
+            status=GroceryRequestStatus.OPEN,
+            created_at=now,
+            updated_at=now,
+        )
+        self.grocery_requests.insert(0, item)
+        return item
+
+    def list_grocery_requests(
+        self,
+        resident_id: str | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[GroceryRequestResponse], int]:
+        filtered = self.grocery_requests
+        if resident_id is not None:
+            filtered = [g for g in filtered if g.resident_id == resident_id]
+        return filtered[offset : offset + limit], len(filtered)
+
+    def list_vendors(self, access_token: str | None = None) -> list[VendorResponse]:
+        return [v for v in self.vendors if v.active]
+
+    def list_vendor_quotes(
+        self, vendor_id: str, access_token: str | None = None
+    ) -> list[VendorQuoteResponse]:
+        return [q for q in self.vendor_quotes if q.vendor_id == vendor_id]
+
+    def list_group_orders(
+        self, resident_id: str | None, access_token: str | None = None
+    ) -> list[GroupOrderResponse]:
+        if resident_id is None:
+            return self.group_orders
+        return [
+            o
+            for o in self.group_orders
+            if any(p.resident_id == resident_id for p in o.participants)
+        ]
+
+    def get_group_order_by_id(
+        self, order_id: str, access_token: str | None = None
+    ) -> GroupOrderResponse | None:
+        return next((o for o in self.group_orders if o.id == order_id), None)
+
+    def record_group_order_decision(
+        self,
+        order_id: str,
+        resident_id: str,
+        decision: ParticipantApprovalDecision,
+        access_token: str | None = None,
+    ) -> GroupOrderResponse:
+        for idx, order in enumerate(self.group_orders):
+            if order.id == order_id:
+                new_parts = []
+                for part in order.participants:
+                    if part.resident_id == resident_id:
+                        new_parts.append(
+                            part.model_copy(
+                                update={
+                                    "approval_status": decision.value,
+                                    "approved_at": datetime.now(timezone.utc),
+                                }
+                            )
+                        )
+                    else:
+                        new_parts.append(part)
+                statuses = {p.approval_status for p in new_parts}
+                approval_status = order.approval_status
+                order_status = order.order_status
+                if "rejected" in statuses:
+                    approval_status = "rejected"
+                elif statuses == {"approved"}:
+                    approval_status = "approved"
+                    order_status = "placed"
+                updated = order.model_copy(
+                    update={
+                        "participants": new_parts,
+                        "approval_status": approval_status,
+                        "order_status": order_status,
+                    }
+                )
+                self.group_orders[idx] = updated
+                return updated
+        raise ApiError(status_code=404, detail="Order not found.", error_code="GROUP_ORDER_NOT_FOUND")
+
+    def list_facilities(self, access_token: str | None = None) -> list[FacilityResponse]:
+        return [f for f in self.facilities if f.active]
+
+    def get_facility_by_id(
+        self, facility_id: str, access_token: str | None = None
+    ) -> FacilityResponse | None:
+        return next((f for f in self.facilities if f.id == facility_id), None)
+
+    def list_confirmed_bookings_for_window(
+        self,
+        facility_id: str,
+        window_start: datetime,
+        window_end: datetime,
+        access_token: str | None = None,
+    ) -> list[BookingResponse]:
+        return [
+            b
+            for b in self.bookings
+            if b.facility_id == facility_id
+            and b.status == BookingStatus.CONFIRMED
+            and b.start_at < window_end
+            and b.end_at > window_start
+        ]
+
+    def create_booking(
+        self,
+        facility_id: str,
+        resident_id: str,
+        start_at: datetime,
+        end_at: datetime,
+        purpose: str | None,
+        access_token: str | None = None,
+    ) -> BookingResponse:
+        fac = self.get_facility_by_id(facility_id)
+        booking = BookingResponse(
+            id=str(uuid4()),
+            facility_id=facility_id,
+            facility_name=fac.name if fac else None,
+            resident_id=resident_id,
+            start_at=start_at,
+            end_at=end_at,
+            purpose=purpose,
+            status=BookingStatus.CONFIRMED,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.bookings.insert(0, booking)
+        return booking
+
+    def list_bookings(
+        self,
+        resident_id: str | None,
+        limit: int,
+        offset: int,
+        access_token: str | None = None,
+    ) -> tuple[list[BookingResponse], int]:
+        filtered = self.bookings
+        if resident_id is not None:
+            filtered = [b for b in filtered if b.resident_id == resident_id]
+        return filtered[offset : offset + limit], len(filtered)
+
+    def get_booking_by_id(
+        self, booking_id: str, access_token: str | None = None
+    ) -> BookingResponse | None:
+        return next((b for b in self.bookings if b.id == booking_id), None)
+
+    def cancel_booking(
+        self, booking_id: str, access_token: str | None = None
+    ) -> BookingResponse | None:
+        for idx, b in enumerate(self.bookings):
+            if b.id == booking_id:
+                updated = b.model_copy(update={"status": BookingStatus.CANCELLED})
+                self.bookings[idx] = updated
+                return updated
         return None
 
 
@@ -149,7 +587,7 @@ def test_repo() -> InMemoryTestRepository:
         id=APT_B201, block="B", unit_number="201", status="occupied", relationship="tenant"
     )
 
-    repo = InMemoryTestRepository(
+    return InMemoryTestRepository(
         apartments={APT_A101: apt_a101, APT_B201: apt_b201},
         profiles={
             RESIDENT_1_ID: CurrentUserResponse(
@@ -193,8 +631,83 @@ def test_repo() -> InMemoryTestRepository:
                 apartments=[],
             ),
         },
+        technicians=[
+            TechnicianResponse(
+                id=TECH_RECORD_ID,
+                profile_id=TECHNICIAN_ID,
+                display_name="Carlos Rivera",
+                skills=["plumbing", "hvac"],
+                availability_status="available",
+                active=True,
+            )
+        ],
+        vendors=[
+            VendorResponse(
+                id=VENDOR_1_ID,
+                name="GreenBasket Wholesale (Demo)",
+                location_area="Sector 4",
+                contact="demo@example.com",
+                source="curated_demo",
+                active=True,
+            )
+        ],
+        vendor_quotes=[
+            VendorQuoteResponse(
+                id="33333333-3333-4333-8333-333333333901",
+                vendor_id=VENDOR_1_ID,
+                product="Organic Tomatoes",
+                unit="kg",
+                price=2.40,
+                availability=True,
+                quote_time=now,
+                source_type="demo",
+            )
+        ],
+        group_orders=[
+            GroupOrderResponse(
+                id=GROUP_ORDER_1_ID,
+                proposal_status="open_for_approval",
+                vendor_id=VENDOR_1_ID,
+                vendor_name="GreenBasket Wholesale (Demo)",
+                total_estimate=12.00,
+                approval_status="pending",
+                order_status="pending",
+                source_type="demo",
+                expires_at=now + timedelta(days=2),
+                created_at=now,
+                items=[
+                    GroupOrderItemResponse(
+                        id="44444444-4444-4444-8444-444444444901",
+                        product="Organic Tomatoes",
+                        quantity=5,
+                        unit="kg",
+                        unit_price=2.40,
+                        line_total=12.00,
+                    )
+                ],
+                participants=[
+                    OrderParticipantResponse(
+                        id="44444444-4444-4444-8444-444444444902",
+                        resident_id=RESIDENT_1_ID,
+                        quantity_share="5 kg Tomatoes",
+                        amount_share=12.00,
+                        approval_status="pending",
+                    )
+                ],
+            )
+        ],
+        facilities=[
+            FacilityResponse(
+                id=FACILITY_TENNIS_ID,
+                name="Rooftop Tennis Court",
+                description="Synthetic court",
+                capacity=4,
+                opening_hours={"open": "06:00", "close": "21:00"},
+                booking_duration_minutes=60,
+                active=True,
+            )
+        ],
     )
-    return repo
 
 
 @pytest.fixture

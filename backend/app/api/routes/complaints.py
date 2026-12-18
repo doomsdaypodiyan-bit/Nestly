@@ -15,6 +15,7 @@ from app.schemas.complaint import (
     ComplaintListResponse,
     ComplaintResponse,
     ComplaintStatus,
+    ComplaintUpdate,
 )
 from app.services import complaint_service
 
@@ -94,6 +95,33 @@ def get_complaint(
     return complaint_service.get_permitted_complaint(
         actor=current_user,
         complaint_id=str(complaint_id),
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.patch(
+    "/{complaint_id}",
+    response_model=ComplaintResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+    },
+    summary="Admin update of complaint status or priority",
+)
+def update_complaint(
+    complaint_id: UUID,
+    payload: ComplaintUpdate,
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> ComplaintResponse:
+    """Allow admins to update complaint operational status or priority."""
+    return complaint_service.update_complaint_admin(
+        actor=current_user,
+        complaint_id=str(complaint_id),
+        payload=payload,
         repo=repo,
         access_token=identity.access_token,
     )

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import Enum
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class UserRole(str, Enum):
@@ -22,6 +22,24 @@ class ApartmentSummary(BaseModel):
     unit_number: str
     status: str
     relationship: str
+
+
+class ApartmentRecord(BaseModel):
+    """Community apartment unit."""
+
+    id: str
+    block: str
+    unit_number: str
+    status: str
+
+
+class ProfileUpdate(BaseModel):
+    """Allowed profile fields a user can update (role is forbidden)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str | None = Field(default=None, min_length=2, max_length=100)
+    phone: str | None = Field(default=None, max_length=30)
 
 
 class CurrentUserResponse(BaseModel):

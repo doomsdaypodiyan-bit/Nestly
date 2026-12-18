@@ -1,0 +1,259 @@
+"""Row-to-schema mapping helpers for Supabase PostgREST responses."""
+
+from typing import Any
+
+from app.schemas.auth import ApartmentRecord
+from app.schemas.complaint import (
+    ComplaintCategory,
+    ComplaintPriority,
+    ComplaintResponse,
+    ComplaintStatus,
+    TechnicianResponse,
+    WorkOrderResponse,
+    WorkOrderStatus,
+)
+from app.schemas.facility import BookingResponse, BookingStatus, FacilityResponse
+from app.schemas.grocery import (
+    GroceryRequestResponse,
+    GroceryRequestStatus,
+    GroupOrderItemResponse,
+    GroupOrderResponse,
+    OrderParticipantResponse,
+    VendorQuoteResponse,
+    VendorResponse,
+)
+from app.schemas.visitor import VisitorEntryLogResponse, VisitorResponse, VisitorStatus
+
+
+def _first_nested(value: Any) -> dict[str, Any] | None:
+    if isinstance(value, list):
+        return value[0] if value else None
+    if isinstance(value, dict):
+        return value
+    return None
+
+
+def format_apartment_label(apartment_row: dict[str, Any] | None) -> str | None:
+    """Format block and unit into a display label."""
+    if not apartment_row:
+        return None
+    block = apartment_row.get("block")
+    unit = apartment_row.get("unit_number")
+    if block and unit:
+        return f"Block {block} · {unit}"
+    return None
+
+
+def map_apartment(row: dict[str, Any]) -> ApartmentRecord:
+    """Map an apartment DB row to ApartmentRecord."""
+    return ApartmentRecord(
+        id=str(row["id"]),
+        block=row["block"],
+        unit_number=row["unit_number"],
+        status=row["status"],
+    )
+
+
+def map_complaint(row: dict[str, Any]) -> ComplaintResponse:
+    """Map a complaint DB row to ComplaintResponse."""
+    apt = _first_nested(row.get("apartments"))
+    return ComplaintResponse(
+        id=str(row["id"]),
+        resident_id=str(row["resident_id"]),
+        apartment_id=str(row["apartment_id"]),
+        apartment_label=format_apartment_label(apt),
+        category=ComplaintCategory(row["category"]),
+        description=row["description"],
+        priority=ComplaintPriority(row["priority"]),
+        ai_suggested_priority=(
+            ComplaintPriority(row["ai_suggested_priority"])
+            if row.get("ai_suggested_priority")
+            else None
+        ),
+        status=ComplaintStatus(row["status"]),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def map_technician(row: dict[str, Any]) -> TechnicianResponse:
+    """Map a technician DB row with nested profile to TechnicianResponse."""
+    prof = _first_nested(row.get("profiles"))
+    return TechnicianResponse(
+        id=str(row["id"]),
+        profile_id=str(row["profile_id"]),
+        display_name=(prof or {}).get("display_name", "Technician"),
+        skills=list(row.get("skills") or []),
+        availability_status=row["availability_status"],
+        active=bool(row["active"]),
+    )
+
+
+def map_work_order(row: dict[str, Any]) -> WorkOrderResponse:
+    """Map a work_orders DB row with nested technician/complaint metadata."""
+    tech = _first_nested(row.get("technicians"))
+    tech_prof = _first_nested(tech.get("profiles")) if tech else None
+    comp = _first_nested(row.get("complaints"))
+    apt = _first_nested(comp.get("apartments")) if comp else None
+
+    return WorkOrderResponse(
+        id=str(row["id"]),
+        complaint_id=str(row["complaint_id"]),
+        technician_id=str(row["technician_id"]),
+        technician_name=(tech_prof or {}).get("display_name"),
+        assigned_by=str(row["assigned_by"]),
+        status=WorkOrderStatus(row["status"]),
+        assigned_at=row["assigned_at"],
+        resolved_at=row.get("resolved_at"),
+        resolution_note=row.get("resolution_note"),
+        complaint_description=(comp or {}).get("description"),
+        complaint_category=(
+            ComplaintCategory(comp["category"])
+            if comp and comp.get("category")
+            else None
+        ),
+        apartment_label=format_apartment_label(apt),
+    )
+
+
+def map_visitor(row: dict[str, Any]) -> VisitorResponse:
+    """Map a visitors DB row to VisitorResponse."""
+    apt = _first_nested(row.get("apartments"))
+    return VisitorResponse(
+        id=str(row["id"]),
+        host_apartment_id=str(row["host_apartment_id"]),
+        apartment_label=format_apartment_label(apt),
+        visitor_name=row["visitor_name"],
+        purpose=row["purpose"],
+        expected_at=row["expected_at"],
+        expiry_at=row["expiry_at"],
+        status=VisitorStatus(row["status"]),
+        created_by=str(row["created_by"]),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def map_visitor_entry_log(row: dict[str, Any]) -> VisitorEntryLogResponse:
+    """Map a visitor_entry_logs DB row to VisitorEntryLogResponse."""
+    return VisitorEntryLogResponse(
+        id=str(row["id"]),
+        visitor_id=str(row["visitor_id"]),
+        guard_profile_id=str(row["guard_profile_id"]),
+        event_type=row["event_type"],
+        event_at=row["event_at"],
+    )
+
+
+def map_grocery_request(row: dict[str, Any]) -> GroceryRequestResponse:
+    """Map a grocery_requests DB row to GroceryRequestResponse."""
+    apt = _first_nested(row.get("apartments"))
+    return GroceryRequestResponse(
+        id=str(row["id"]),
+        resident_id=str(row["resident_id"]),
+        apartment_id=str(row["apartment_id"]),
+        apartment_label=format_apartment_label(apt),
+        product=row["product"],
+        quantity=float(row["quantity"]),
+        unit=row["unit"],
+        requested_for=row["requested_for"],
+        status=GroceryRequestStatus(row["status"]),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def map_vendor(row: dict[str, Any]) -> VendorResponse:
+    """Map a vendors DB row to VendorResponse."""
+    return VendorResponse(
+        id=str(row["id"]),
+        name=row["name"],
+        location_area=row["location_area"],
+        contact=row["contact"],
+        source=row["source"],
+        active=bool(row["active"]),
+    )
+
+
+def map_vendor_quote(row: dict[str, Any]) -> VendorQuoteResponse:
+    """Map a vendor_quotes DB row to VendorQuoteResponse."""
+    return VendorQuoteResponse(
+        id=str(row["id"]),
+        vendor_id=str(row["vendor_id"]),
+        product=row["product"],
+        unit=row["unit"],
+        price=float(row["price"]),
+        availability=bool(row["availability"]),
+        quote_time=row["quote_time"],
+        source_type=row["source_type"],
+    )
+
+
+def map_group_order(row: dict[str, Any]) -> GroupOrderResponse:
+    """Map a group_orders DB row with nested vendor, items, and participants."""
+    vendor = _first_nested(row.get("vendors"))
+    items = [
+        GroupOrderItemResponse(
+            id=str(it["id"]),
+            product=it["product"],
+            quantity=float(it["quantity"]),
+            unit=it["unit"],
+            unit_price=float(it["unit_price"]),
+            line_total=float(it["line_total"]),
+        )
+        for it in (row.get("group_order_items") or [])
+    ]
+    participants = [
+        OrderParticipantResponse(
+            id=str(p["id"]),
+            resident_id=str(p["resident_id"]),
+            quantity_share=p["quantity_share"],
+            amount_share=float(p["amount_share"]),
+            approval_status=p["approval_status"],
+            approved_at=p.get("approved_at"),
+        )
+        for p in (row.get("order_participants") or [])
+    ]
+    return GroupOrderResponse(
+        id=str(row["id"]),
+        proposal_status=row["proposal_status"],
+        vendor_id=str(row["vendor_id"]),
+        vendor_name=(vendor or {}).get("name"),
+        total_estimate=float(row["total_estimate"]),
+        approval_status=row["approval_status"],
+        order_status=row["order_status"],
+        source_type=row.get("source_type", "demo"),
+        expires_at=row["expires_at"],
+        created_at=row["created_at"],
+        items=items,
+        participants=participants,
+    )
+
+
+def map_facility(row: dict[str, Any]) -> FacilityResponse:
+    """Map a facilities DB row to FacilityResponse."""
+    return FacilityResponse(
+        id=str(row["id"]),
+        name=row["name"],
+        description=row.get("description") or "",
+        capacity=int(row["capacity"]),
+        opening_hours=dict(row.get("opening_hours") or {"open": "06:00", "close": "22:00"}),
+        booking_duration_minutes=int(row.get("booking_duration_minutes") or 60),
+        active=bool(row["active"]),
+    )
+
+
+def map_booking(row: dict[str, Any]) -> BookingResponse:
+    """Map a bookings DB row to BookingResponse."""
+    fac = _first_nested(row.get("facilities"))
+    return BookingResponse(
+        id=str(row["id"]),
+        facility_id=str(row["facility_id"]),
+        facility_name=(fac or {}).get("name"),
+        resident_id=str(row["resident_id"]),
+        start_at=row["start_at"],
+        end_at=row["end_at"],
+        purpose=row.get("purpose"),
+        status=BookingStatus(row["status"]),
+        created_at=row["created_at"],
+    )
