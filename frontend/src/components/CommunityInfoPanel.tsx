@@ -476,7 +476,7 @@ export function CommunityInfoPanel({
 
         {!info || info.contacts.length === 0 ? (
           <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
-            No community contacts configured yet. Run <code className="rounded bg-slate-100 px-1">seed_week2.py</code>.
+            No community contacts configured yet. Run <code className="rounded bg-slate-100 px-1">seed_community.py</code>.
           </div>
         ) : (
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

@@ -71,7 +71,7 @@ def create_app() -> FastAPI:
                 return JSONResponse(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     content={
-                        "detail": "Database schema is incomplete. Run supabase/apply_week2_to_week7.sql in Supabase SQL Editor.",
+                        "detail": "Database schema is incomplete. Run supabase/setup.sql in Supabase SQL Editor.",
                         "error_code": "DATABASE_MIGRATION_REQUIRED",
                     },
                 )
@@ -135,7 +135,7 @@ def create_app() -> FastAPI:
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={
-                    "detail": "Database schema is incomplete. Run supabase/apply_week2_to_week7.sql in Supabase SQL Editor.",
+                    "detail": "Database schema is incomplete. Run supabase/setup.sql in Supabase SQL Editor.",
                     "error_code": "DATABASE_MIGRATION_REQUIRED",
                 },
             )

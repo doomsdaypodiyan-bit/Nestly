@@ -31,8 +31,8 @@ Nestly/
 │   │   ├── database/           # Supabase client, mappers & repository layer
 │   │   ├── schemas/            # Pydantic request/response contracts
 │   │   └── services/           # Business rules, notifications & authorization checks
-│   ├── scripts/seed_demo.py    # Idempotent demo users & Sprint 1 seeder
-│   ├── scripts/seed_week2.py   # Week 2+ vendors, technicians & facilities seeder
+│   ├── scripts/seed_demo.py      # Demo auth users, profiles & apartments seeder
+│   ├── scripts/seed_community.py # Facilities, notices, contacts, deliveries & grocery catalog seeder
 │   ├── tests/                  # 26 pytest happy-path, failure-path & authorization tests
 │   └── .env.example
 ├── frontend/
@@ -42,15 +42,10 @@ Nestly/
 │   │   └── types/              # TypeScript interfaces
 │   └── .env.example
 ├── supabase/
-│   ├── migrations/
-│   │   ├── 001_sprint1_schema.sql
-│   │   ├── 002_sprint1_rls.sql
-│   │   ├── 003_week2_core_domains.sql
-│   │   ├── 004_week2_rls.sql
-│   │   ├── 005_week3_7_platform.sql
-│   │   └── 006_week3_7_rls.sql
-│   ├── apply_week2_to_week7.sql
-│   └── seed.sql
+│   ├── setup.sql               # Single combined script (all 25 tables + triggers + RLS policies)
+│   ├── schema.sql              # Complete domain-organized PostgreSQL schema
+│   ├── rls.sql                 # Complete Row-Level Security policies & helpers
+│   └── seed.sql                # Base apartments seed data
 └── docs/
     ├── architecture.md
     ├── demo-script.md
@@ -70,11 +65,10 @@ Nestly/
 ## 1. Supabase Database & Auth Setup
 
 1. Open your Supabase project → **SQL Editor**.
-2. Run [`supabase/migrations/001_sprint1_schema.sql`](supabase/migrations/001_sprint1_schema.sql) and [`supabase/migrations/002_sprint1_rls.sql`](supabase/migrations/002_sprint1_rls.sql).
-3. Run [`supabase/apply_week2_to_week7.sql`](supabase/apply_week2_to_week7.sql) (combines `003`–`006` for core domains, notifications, audit logs, idempotency, and agent logs).
-4. After configuring `backend/.env`, run both seeders:
+2. Run [`supabase/setup.sql`](supabase/setup.sql) (applies the complete schema from [`supabase/schema.sql`](supabase/schema.sql) and all Row-Level Security policies from [`supabase/rls.sql`](supabase/rls.sql) in a single step).
+3. After configuring `backend/.env`, run both seeders:
    - `./.venv/bin/python scripts/seed_demo.py`
-   - `./.venv/bin/python scripts/seed_week2.py`
+   - `./.venv/bin/python scripts/seed_community.py`
 
 ---
 

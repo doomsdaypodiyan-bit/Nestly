@@ -284,7 +284,7 @@ export function App() {
         setDomainError(
           err instanceof ApiClientError
             ? err.message
-            : 'Some workspace data could not be loaded. Run supabase/apply_week2_to_week7.sql in Supabase SQL Editor.',
+            : 'Some workspace data could not be loaded. Run supabase/setup.sql in Supabase SQL Editor.',
         )
       }
     } finally {

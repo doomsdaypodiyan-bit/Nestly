@@ -1,8 +1,8 @@
-"""Seed Week 2 demo data (facilities, vendors, quotes, visitors, grocery & group orders).
+"""Seed community demo data (facilities, vendors, quotes, visitors, notices, contacts, deliveries, alerts & grocery catalog).
 
-Run AFTER applying 003_week2_core_domains.sql and 004_week2_rls.sql and seed_demo.py:
+Run AFTER applying supabase/setup.sql in Supabase SQL Editor and running seed_demo.py:
     cd backend
-    ./.venv/bin/python scripts/seed_week2.py
+    ./.venv/bin/python scripts/seed_community.py
 """
 
 from __future__ import annotations

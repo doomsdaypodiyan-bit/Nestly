@@ -540,7 +540,7 @@ export function FacilitiesPanel({
 
         {visibleFacilities.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
-            No active facilities seeded yet. Run <code className="rounded bg-slate-100 px-1">seed_week2.py</code>.
+            No active facilities seeded yet. Run <code className="rounded bg-slate-100 px-1">seed_community.py</code>.
           </div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
