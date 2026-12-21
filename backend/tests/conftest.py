@@ -2,13 +2,14 @@
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from typing import Any
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api.deps import get_repository, get_token_verifier
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.security import ApiError, AuthenticatedIdentity
 from app.main import create_app
 from app.schemas.auth import ApartmentRecord, ApartmentSummary, CurrentUserResponse, UserRole
@@ -32,6 +33,11 @@ from app.schemas.grocery import (
     VendorQuoteResponse,
     VendorResponse,
 )
+from app.schemas.platform import (
+    AgentExecutionSummary,
+    AuditLogResponse,
+    NotificationResponse,
+)
 from app.schemas.visitor import (
     ApprovalDecision,
     VisitorEntryLogResponse,
@@ -48,6 +54,7 @@ SECURITY_ID = "dddd4444-4444-4444-8444-444444444444"
 TECHNICIAN_ID = "eeee5555-5555-4555-8555-555555555555"
 TECH_RECORD_ID = "ffff6666-6666-4666-8666-666666666666"
 VENDOR_1_ID = "33333333-3333-4333-8333-333333333101"
+VENDOR_2_ID = "33333333-3333-4333-8333-333333333102"
 FACILITY_TENNIS_ID = "22222222-2222-4222-8222-222222222102"
 GROUP_ORDER_1_ID = "44444444-4444-4444-8444-444444444101"
 
@@ -69,6 +76,11 @@ class InMemoryTestRepository:
     group_orders: list[GroupOrderResponse] = field(default_factory=list)
     facilities: list[FacilityResponse] = field(default_factory=list)
     bookings: list[BookingResponse] = field(default_factory=list)
+    notifications: list[NotificationResponse] = field(default_factory=list)
+    audit_logs: list[AuditLogResponse] = field(default_factory=list)
+    agent_logs: list[AgentExecutionSummary] = field(default_factory=list)
+    idempotency_records: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
+    booking_reminders_sent: set[str] = field(default_factory=set)
 
     def get_user_profile(
         self, user_id: str, email: str | None, access_token: str | None = None
@@ -553,6 +565,293 @@ class InMemoryTestRepository:
                 return updated
         return None
 
+    def save_complaint_ai_suggestion(
+        self,
+        complaint_id: str,
+        suggested_category: ComplaintCategory,
+        suggested_priority: ComplaintPriority,
+        confidence: float,
+        reason: str,
+        access_token: str | None = None,
+    ) -> ComplaintResponse | None:
+        for idx, comp in enumerate(self.complaints):
+            if comp.id == complaint_id:
+                updated = comp.model_copy(
+                    update={
+                        "ai_suggested_category": suggested_category,
+                        "ai_suggested_priority": suggested_priority,
+                        "ai_confidence": confidence,
+                        "ai_reason": reason,
+                        "updated_at": datetime.now(timezone.utc),
+                    }
+                )
+                self.complaints[idx] = updated
+                return updated
+        return None
+
+    def confirm_complaint_resolution(
+        self,
+        complaint_id: str,
+        confirmed_by: str,
+        access_token: str | None = None,
+    ) -> ComplaintResponse | None:
+        now = datetime.now(timezone.utc)
+        for idx, comp in enumerate(self.complaints):
+            if comp.id == complaint_id:
+                updated = comp.model_copy(
+                    update={
+                        "status": ComplaintStatus.CLOSED,
+                        "resolution_confirmed_by": confirmed_by,
+                        "resolution_confirmed_at": now,
+                        "updated_at": now,
+                    }
+                )
+                self.complaints[idx] = updated
+                return updated
+        return None
+
+    def list_resident_ids_for_apartment(
+        self, apartment_id: str, access_token: str | None = None
+    ) -> list[str]:
+        return [
+            uid
+            for uid, profile in self.profiles.items()
+            if any(apt.id == apartment_id for apt in profile.apartments)
+        ]
+
+    def list_all_vendor_quotes(
+        self, product_query: str | None = None, access_token: str | None = None
+    ) -> list[VendorQuoteResponse]:
+        if not product_query:
+            return list(self.vendor_quotes)
+        needle = product_query.strip().lower()
+        return [q for q in self.vendor_quotes if needle in q.product.lower()]
+
+    def create_group_order_proposal(
+        self,
+        vendor_id: str,
+        product: str,
+        total_quantity: float,
+        unit: str,
+        unit_price: float,
+        source_type: str,
+        expires_at: datetime,
+        shares: list[dict[str, Any]],
+        price_snapshot_hash: str,
+        request_ids: list[str],
+        access_token: str | None = None,
+    ) -> GroupOrderResponse:
+        now = datetime.now(timezone.utc)
+        vendor = next((v for v in self.vendors if v.id == vendor_id), None)
+        total_estimate = round(total_quantity * unit_price, 2)
+        order = GroupOrderResponse(
+            id=str(uuid4()),
+            proposal_status="open_for_approval",
+            vendor_id=vendor_id,
+            vendor_name=vendor.name if vendor else None,
+            total_estimate=total_estimate,
+            approval_status="pending",
+            order_status="pending",
+            source_type=source_type,
+            expires_at=expires_at,
+            created_at=now,
+            items=[
+                GroupOrderItemResponse(
+                    id=str(uuid4()),
+                    product=product,
+                    quantity=total_quantity,
+                    unit=unit,
+                    unit_price=unit_price,
+                    line_total=total_estimate,
+                )
+            ],
+            participants=[
+                OrderParticipantResponse(
+                    id=str(uuid4()),
+                    resident_id=s["resident_id"],
+                    quantity_share=s["quantity_share"],
+                    amount_share=s["amount_share"],
+                    approval_status="pending",
+                )
+                for s in shares
+            ],
+        )
+        self.group_orders.insert(0, order)
+        for idx, req in enumerate(self.grocery_requests):
+            if req.id in request_ids:
+                self.grocery_requests[idx] = req.model_copy(
+                    update={"status": GroceryRequestStatus.AGGREGATED}
+                )
+        return order
+
+    def update_group_order_status(
+        self, order_id: str, order_status: str, access_token: str | None = None
+    ) -> GroupOrderResponse | None:
+        for idx, order in enumerate(self.group_orders):
+            if order.id == order_id:
+                updated = order.model_copy(update={"order_status": order_status})
+                self.group_orders[idx] = updated
+                return updated
+        return None
+
+    def update_group_order_price_invalidate_approvals(
+        self,
+        order_id: str,
+        new_total_estimate: float,
+        price_snapshot_hash: str,
+        access_token: str | None = None,
+    ) -> GroupOrderResponse | None:
+        for idx, order in enumerate(self.group_orders):
+            if order.id == order_id:
+                reset_parts = [
+                    p.model_copy(update={"approval_status": "pending", "approved_at": None})
+                    for p in order.participants
+                ]
+                updated = order.model_copy(
+                    update={
+                        "total_estimate": new_total_estimate,
+                        "approval_status": "pending",
+                        "order_status": "pending",
+                        "participants": reset_parts,
+                    }
+                )
+                self.group_orders[idx] = updated
+                return updated
+        return None
+
+    def mark_booking_reminder_sent(
+        self, booking_id: str, access_token: str | None = None
+    ) -> None:
+        self.booking_reminders_sent.add(booking_id)
+
+    def create_notification(
+        self,
+        recipient_id: str,
+        channel: str,
+        event_type: str,
+        title: str,
+        body: str,
+        delivery_status: str = "sent",
+        safe_error_details: str | None = None,
+        access_token: str | None = None,
+    ) -> NotificationResponse:
+        notif = NotificationResponse(
+            id=str(uuid4()),
+            recipient_id=recipient_id,
+            channel=channel,
+            event_type=event_type,
+            title=title,
+            body=body,
+            delivery_status=delivery_status,
+            safe_error_details=safe_error_details,
+            sent_at=datetime.now(timezone.utc),
+            read_at=None,
+        )
+        self.notifications.insert(0, notif)
+        return notif
+
+    def list_notifications(
+        self, recipient_id: str, limit: int = 30, access_token: str | None = None
+    ) -> list[NotificationResponse]:
+        return [n for n in self.notifications if n.recipient_id == recipient_id][:limit]
+
+    def mark_notification_read(
+        self, notification_id: str, recipient_id: str, access_token: str | None = None
+    ) -> NotificationResponse | None:
+        for idx, n in enumerate(self.notifications):
+            if n.id == notification_id and n.recipient_id == recipient_id:
+                updated = n.model_copy(update={"read_at": datetime.now(timezone.utc)})
+                self.notifications[idx] = updated
+                return updated
+        return None
+
+    def record_audit_log(
+        self,
+        actor_id: str,
+        action: str,
+        entity_type: str,
+        entity_id: str,
+        metadata: dict[str, Any] | None = None,
+        access_token: str | None = None,
+    ) -> AuditLogResponse:
+        entry = AuditLogResponse(
+            id=str(uuid4()),
+            actor_id=actor_id,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            timestamp=datetime.now(timezone.utc),
+            metadata=metadata or {},
+        )
+        self.audit_logs.insert(0, entry)
+        return entry
+
+    def list_audit_logs(
+        self, limit: int = 50, access_token: str | None = None
+    ) -> list[AuditLogResponse]:
+        return self.audit_logs[:limit]
+
+    def record_agent_log(
+        self,
+        execution_id: str,
+        actor_id: str,
+        agent: str,
+        tool: str,
+        exec_status: str,
+        input_summary: dict[str, Any],
+        safe_result_summary: dict[str, Any],
+        error_code: str | None = None,
+        idempotency_key: str | None = None,
+        started_at: datetime | None = None,
+        finished_at: datetime | None = None,
+        access_token: str | None = None,
+    ) -> AgentExecutionSummary:
+        now = datetime.now(timezone.utc)
+        entry = AgentExecutionSummary(
+            id=str(uuid4()),
+            execution_id=execution_id,
+            actor_id=actor_id,
+            agent=agent,
+            tool=tool,
+            status=exec_status,
+            input_summary=input_summary,
+            safe_result_summary=safe_result_summary,
+            error_code=error_code,
+            started_at=started_at or now,
+            finished_at=finished_at or now,
+        )
+        self.agent_logs.insert(0, entry)
+        return entry
+
+    def list_agent_logs(
+        self,
+        actor_id: str | None = None,
+        execution_id: str | None = None,
+        limit: int = 100,
+        access_token: str | None = None,
+    ) -> list[AgentExecutionSummary]:
+        rows = self.agent_logs
+        if actor_id is not None:
+            rows = [r for r in rows if r.actor_id == actor_id]
+        if execution_id is not None:
+            rows = [r for r in rows if r.execution_id == execution_id]
+        return rows[:limit]
+
+    def get_idempotency_record(
+        self, idempotency_key: str, actor_id: str, access_token: str | None = None
+    ) -> dict[str, Any] | None:
+        return self.idempotency_records.get((idempotency_key, actor_id))
+
+    def save_idempotency_record(
+        self,
+        idempotency_key: str,
+        actor_id: str,
+        tool_name: str,
+        result_json: dict[str, Any],
+        access_token: str | None = None,
+    ) -> None:
+        self.idempotency_records[(idempotency_key, actor_id)] = result_json
+
 
 class FakeTokenVerifier:
     """Maps static test tokens to verified user identities."""
@@ -649,7 +948,15 @@ def test_repo() -> InMemoryTestRepository:
                 contact="demo@example.com",
                 source="curated_demo",
                 active=True,
-            )
+            ),
+            VendorResponse(
+                id=VENDOR_2_ID,
+                name="FarmDirect Co-op (Demo)",
+                location_area="Market Yard",
+                contact="coop-demo@example.com",
+                source="curated_demo",
+                active=True,
+            ),
         ],
         vendor_quotes=[
             VendorQuoteResponse(
@@ -661,7 +968,17 @@ def test_repo() -> InMemoryTestRepository:
                 availability=True,
                 quote_time=now,
                 source_type="demo",
-            )
+            ),
+            VendorQuoteResponse(
+                id="33333333-3333-4333-8333-333333333902",
+                vendor_id=VENDOR_2_ID,
+                product="Organic Tomatoes",
+                unit="kg",
+                price=2.15,
+                availability=True,
+                quote_time=now,
+                source_type="demo",
+            ),
         ],
         group_orders=[
             GroupOrderResponse(
@@ -712,8 +1029,14 @@ def test_repo() -> InMemoryTestRepository:
 
 @pytest.fixture
 def client(test_repo: InMemoryTestRepository) -> TestClient:
-    """Create FastAPI TestClient wired to fake verifier and test repository."""
+    """Create FastAPI TestClient wired to fake verifier, test repo, and offline settings."""
     app = create_app()
     app.dependency_overrides[get_repository] = lambda: test_repo
     app.dependency_overrides[get_token_verifier] = lambda: FakeTokenVerifier()
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        supabase_url="",
+        supabase_anon_key="",
+        supabase_service_role_key="",
+        gemini_api_key="",
+    )
     return TestClient(app)

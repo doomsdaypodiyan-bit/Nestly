@@ -136,3 +136,28 @@ def cancel_booking(
         repo=repo,
         access_token=identity.access_token,
     )
+
+
+@router.post(
+    "/bookings/{booking_id}/reminder",
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    },
+    summary="Send simulated email-sink reminder for a confirmed booking",
+)
+def send_booking_reminder(
+    booking_id: UUID,
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> dict[str, str]:
+    """Trigger a safe reminder notification for a confirmed booking."""
+    return facility_service.send_booking_reminder(
+        actor=current_user,
+        booking_id=str(booking_id),
+        repo=repo,
+        access_token=identity.access_token,
+    )

@@ -77,3 +77,41 @@ def test_visitor_approval_required_before_security_gate_entry(client: TestClient
     )
     assert exit_resp.status_code == 200
     assert exit_resp.json()["event_type"] == "exit"
+
+    # Resident notifications recorded visitor request + entry/exit events
+    notifs = client.get(
+        "/api/notifications",
+        headers={"Authorization": "Bearer token-resident-1"},
+    )
+    assert notifs.status_code == 200
+    assert notifs.json()["unread_count"] >= 2
+
+
+def test_rejected_visitor_is_blocked_from_gate_entry(client: TestClient) -> None:
+    now = datetime.now(timezone.utc)
+    reg = client.post(
+        "/api/visitors",
+        headers={"Authorization": "Bearer token-security"},
+        json={
+            "host_apartment_id": APT_A101,
+            "visitor_name": "Uninvited Guest",
+            "purpose": "Sales",
+            "expected_at": (now + timedelta(minutes=5)).isoformat(),
+            "expiry_at": (now + timedelta(hours=2)).isoformat(),
+        },
+    ).json()
+
+    rej = client.post(
+        f"/api/visitors/{reg['id']}/approval",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={"decision": "rejected"},
+    )
+    assert rej.status_code == 200
+    assert rej.json()["status"] == "rejected"
+
+    blocked_entry = client.post(
+        f"/api/visitors/{reg['id']}/entry",
+        headers={"Authorization": "Bearer token-security"},
+    )
+    assert blocked_entry.status_code == 403
+    assert blocked_entry.json()["error_code"] == "VISITOR_NOT_AUTHORIZED"

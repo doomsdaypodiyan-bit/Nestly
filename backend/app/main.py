@@ -6,12 +6,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import (
+    agents,
     auth,
     complaints,
     facilities,
     grocery,
     health,
     maintenance,
+    notifications,
     visitors,
 )
 from app.core.config import get_settings
@@ -85,6 +87,8 @@ def create_app() -> FastAPI:
     app.include_router(visitors.router)
     app.include_router(grocery.router)
     app.include_router(facilities.router)
+    app.include_router(notifications.router)
+    app.include_router(agents.router)
 
     return app
 

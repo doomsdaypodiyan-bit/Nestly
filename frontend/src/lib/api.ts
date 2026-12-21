@@ -1,19 +1,30 @@
 import type {
+  AgentExecuteResponse,
+  AgentExecutionSummary,
+  AgentMetrics,
   ApartmentRecord,
+  AuditLogEntry,
   Booking,
   BookingListResponse,
   Complaint,
+  ComplaintCategory,
+  ComplaintClassification,
   ComplaintCreateInput,
   ComplaintListResponse,
   CurrentUser,
+  DemandAggregation,
+  EligibleTechnician,
   Facility,
   FacilityAvailability,
   GroceryListResponse,
   GroceryRequest,
   GroceryRequestCreateInput,
   GroupOrder,
+  NotificationItem,
+  NotificationListResponse,
   Technician,
   Vendor,
+  VendorComparisonOption,
   VendorQuote,
   Visitor,
   VisitorCreateInput,
@@ -236,4 +247,129 @@ export function cancelBooking(accessToken: string, bookingId: string): Promise<B
   return requestJson<Booking>(`/api/bookings/${bookingId}`, accessToken, {
     method: 'DELETE',
   })
+}
+
+export function classifyComplaint(
+  accessToken: string,
+  complaintId: string,
+): Promise<ComplaintClassification> {
+  return requestJson<ComplaintClassification>(
+    `/api/complaints/${complaintId}/classify`,
+    accessToken,
+    { method: 'POST' },
+  )
+}
+
+export function confirmComplaintResolution(
+  accessToken: string,
+  complaintId: string,
+  note?: string,
+): Promise<Complaint> {
+  return requestJson<Complaint>(
+    `/api/complaints/${complaintId}/confirm-resolution`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({ note: note || undefined }),
+    },
+  )
+}
+
+export function fetchEligibleTechnicians(
+  accessToken: string,
+  category?: ComplaintCategory,
+): Promise<EligibleTechnician[]> {
+  const qs = category ? `?category=${encodeURIComponent(category)}` : ''
+  return requestJson<EligibleTechnician[]>(`/api/technicians/eligible${qs}`, accessToken)
+}
+
+export function fetchDemandAggregation(accessToken: string): Promise<DemandAggregation> {
+  return requestJson<DemandAggregation>('/api/grocery-requests/aggregate', accessToken)
+}
+
+export function compareVendors(
+  accessToken: string,
+  product?: string,
+): Promise<VendorComparisonOption[]> {
+  const qs = product ? `?product=${encodeURIComponent(product)}` : ''
+  return requestJson<VendorComparisonOption[]>(`/api/vendors/compare${qs}`, accessToken)
+}
+
+export function proposeGroupOrder(
+  accessToken: string,
+  input: { vendor_id: string; product: string; requested_for?: string },
+): Promise<GroupOrder> {
+  return requestJson<GroupOrder>('/api/group-orders/propose', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function updateGroupOrderStatus(
+  accessToken: string,
+  orderId: string,
+  order_status: string,
+): Promise<GroupOrder> {
+  return requestJson<GroupOrder>(`/api/group-orders/${orderId}/status`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify({ order_status }),
+  })
+}
+
+export function adjustGroupOrderPrice(
+  accessToken: string,
+  orderId: string,
+  total_estimate: number,
+): Promise<GroupOrder> {
+  return requestJson<GroupOrder>(`/api/group-orders/${orderId}/price`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify({ total_estimate }),
+  })
+}
+
+export function sendBookingReminder(
+  accessToken: string,
+  bookingId: string,
+): Promise<{ status: string; channel: string; booking_id: string }> {
+  return requestJson(`/api/bookings/${bookingId}/reminder`, accessToken, {
+    method: 'POST',
+  })
+}
+
+export function fetchNotifications(accessToken: string): Promise<NotificationListResponse> {
+  return requestJson<NotificationListResponse>('/api/notifications', accessToken)
+}
+
+export function markNotificationRead(
+  accessToken: string,
+  notificationId: string,
+): Promise<NotificationItem> {
+  return requestJson<NotificationItem>(
+    `/api/notifications/${notificationId}/read`,
+    accessToken,
+    { method: 'POST' },
+  )
+}
+
+export function fetchAuditLogs(accessToken: string): Promise<AuditLogEntry[]> {
+  return requestJson<AuditLogEntry[]>('/api/audit-logs', accessToken)
+}
+
+export function executeAgent(
+  accessToken: string,
+  request: string,
+  idempotency_key?: string,
+): Promise<AgentExecuteResponse> {
+  return requestJson<AgentExecuteResponse>('/api/agent/execute', accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ request, idempotency_key: idempotency_key || undefined }),
+  })
+}
+
+export function fetchAgentExecutions(accessToken: string): Promise<AgentExecutionSummary[]> {
+  return requestJson<AgentExecutionSummary[]>('/api/agent/executions', accessToken)
+}
+
+export function fetchAgentMetrics(accessToken: string): Promise<AgentMetrics> {
+  return requestJson<AgentMetrics>('/api/agent/metrics', accessToken)
 }

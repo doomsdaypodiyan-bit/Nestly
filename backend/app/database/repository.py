@@ -7,12 +7,15 @@ from fastapi import status
 from app.core.config import Settings
 from app.core.security import ApiError
 from app.database.mappers import (
+    map_agent_log,
     map_apartment,
+    map_audit_log,
     map_booking,
     map_complaint,
     map_facility,
     map_grocery_request,
     map_group_order,
+    map_notification,
     map_technician,
     map_vendor,
     map_vendor_quote,
@@ -39,6 +42,11 @@ from app.schemas.grocery import (
     VendorQuoteResponse,
     VendorResponse,
 )
+from app.schemas.platform import (
+    AgentExecutionSummary,
+    AuditLogResponse,
+    NotificationResponse,
+)
 from app.schemas.visitor import (
     ApprovalDecision,
     VisitorEntryLogResponse,
@@ -48,7 +56,9 @@ from app.schemas.visitor import (
 
 COMPLAINT_SELECT = (
     "id, resident_id, apartment_id, category, description, priority, "
-    "ai_suggested_priority, status, created_at, updated_at, apartments(block, unit_number)"
+    "ai_suggested_priority, ai_suggested_category, ai_confidence, ai_reason, "
+    "status, resolution_confirmed_by, resolution_confirmed_at, created_at, updated_at, "
+    "apartments(block, unit_number)"
 )
 WORK_ORDER_SELECT = (
     "id, complaint_id, technician_id, assigned_by, status, assigned_at, "
@@ -299,6 +309,133 @@ class DataRepository(Protocol):
     def cancel_booking(
         self, booking_id: str, access_token: str | None = None
     ) -> BookingResponse | None: ...
+
+    def save_complaint_ai_suggestion(
+        self,
+        complaint_id: str,
+        suggested_category: ComplaintCategory,
+        suggested_priority: ComplaintPriority,
+        confidence: float,
+        reason: str,
+        access_token: str | None = None,
+    ) -> ComplaintResponse | None: ...
+
+    def confirm_complaint_resolution(
+        self,
+        complaint_id: str,
+        confirmed_by: str,
+        access_token: str | None = None,
+    ) -> ComplaintResponse | None: ...
+
+    def list_resident_ids_for_apartment(
+        self, apartment_id: str, access_token: str | None = None
+    ) -> list[str]: ...
+
+    def list_all_vendor_quotes(
+        self, product_query: str | None = None, access_token: str | None = None
+    ) -> list[VendorQuoteResponse]: ...
+
+    def create_group_order_proposal(
+        self,
+        vendor_id: str,
+        product: str,
+        total_quantity: float,
+        unit: str,
+        unit_price: float,
+        source_type: str,
+        expires_at: datetime,
+        shares: list[dict[str, Any]],
+        price_snapshot_hash: str,
+        request_ids: list[str],
+        access_token: str | None = None,
+    ) -> GroupOrderResponse: ...
+
+    def update_group_order_status(
+        self, order_id: str, order_status: str, access_token: str | None = None
+    ) -> GroupOrderResponse | None: ...
+
+    def update_group_order_price_invalidate_approvals(
+        self,
+        order_id: str,
+        new_total_estimate: float,
+        price_snapshot_hash: str,
+        access_token: str | None = None,
+    ) -> GroupOrderResponse | None: ...
+
+    def mark_booking_reminder_sent(
+        self, booking_id: str, access_token: str | None = None
+    ) -> None: ...
+
+    def create_notification(
+        self,
+        recipient_id: str,
+        channel: str,
+        event_type: str,
+        title: str,
+        body: str,
+        delivery_status: str = "sent",
+        safe_error_details: str | None = None,
+        access_token: str | None = None,
+    ) -> NotificationResponse: ...
+
+    def list_notifications(
+        self, recipient_id: str, limit: int = 30, access_token: str | None = None
+    ) -> list[NotificationResponse]: ...
+
+    def mark_notification_read(
+        self, notification_id: str, recipient_id: str, access_token: str | None = None
+    ) -> NotificationResponse | None: ...
+
+    def record_audit_log(
+        self,
+        actor_id: str,
+        action: str,
+        entity_type: str,
+        entity_id: str,
+        metadata: dict[str, Any] | None = None,
+        access_token: str | None = None,
+    ) -> AuditLogResponse: ...
+
+    def list_audit_logs(
+        self, limit: int = 50, access_token: str | None = None
+    ) -> list[AuditLogResponse]: ...
+
+    def record_agent_log(
+        self,
+        execution_id: str,
+        actor_id: str,
+        agent: str,
+        tool: str,
+        exec_status: str,
+        input_summary: dict[str, Any],
+        safe_result_summary: dict[str, Any],
+        error_code: str | None = None,
+        idempotency_key: str | None = None,
+        started_at: datetime | None = None,
+        finished_at: datetime | None = None,
+        access_token: str | None = None,
+    ) -> AgentExecutionSummary: ...
+
+    def list_agent_logs(
+        self,
+        actor_id: str | None = None,
+        execution_id: str | None = None,
+        limit: int = 100,
+        access_token: str | None = None,
+    ) -> list[AgentExecutionSummary]: ...
+
+    def get_idempotency_record(
+        self, idempotency_key: str, actor_id: str, access_token: str | None = None
+    ) -> dict[str, Any] | None: ...
+
+    def save_idempotency_record(
+        self,
+        idempotency_key: str,
+        actor_id: str,
+        tool_name: str,
+        result_json: dict[str, Any],
+        access_token: str | None = None,
+    ) -> None: ...
 
 
 class SupabaseRepository:
@@ -1105,3 +1242,353 @@ class SupabaseRepository:
             {"status": BookingStatus.CANCELLED.value}
         ).eq("id", booking_id).execute()
         return self.get_booking_by_id(booking_id, access_token)
+
+    def save_complaint_ai_suggestion(
+        self,
+        complaint_id: str,
+        suggested_category: ComplaintCategory,
+        suggested_priority: ComplaintPriority,
+        confidence: float,
+        reason: str,
+        access_token: str | None = None,
+    ) -> ComplaintResponse | None:
+        self._client(access_token).table("complaints").update(
+            {
+                "ai_suggested_category": suggested_category.value,
+                "ai_suggested_priority": suggested_priority.value,
+                "ai_confidence": round(confidence, 3),
+                "ai_reason": reason[:500],
+            }
+        ).eq("id", complaint_id).execute()
+        return self.get_complaint_by_id(complaint_id, access_token)
+
+    def confirm_complaint_resolution(
+        self,
+        complaint_id: str,
+        confirmed_by: str,
+        access_token: str | None = None,
+    ) -> ComplaintResponse | None:
+        client = self._client(access_token)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        client.table("complaints").update(
+            {
+                "status": ComplaintStatus.CLOSED.value,
+                "resolution_confirmed_by": confirmed_by,
+                "resolution_confirmed_at": now_iso,
+            }
+        ).eq("id", complaint_id).execute()
+        client.table("work_orders").update({"status": WorkOrderStatus.CLOSED.value}).eq(
+            "complaint_id", complaint_id
+        ).eq("status", WorkOrderStatus.RESOLVED.value).execute()
+        return self.get_complaint_by_id(complaint_id, access_token)
+
+    def list_resident_ids_for_apartment(
+        self, apartment_id: str, access_token: str | None = None
+    ) -> list[str]:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        res = (
+            self._client(access_token)
+            .table("resident_apartments")
+            .select("resident_id, active_to")
+            .eq("apartment_id", apartment_id)
+            .lte("active_from", now_iso)
+            .execute()
+        )
+        ids: list[str] = []
+        for row in res.data or []:
+            active_to = row.get("active_to")
+            if not active_to or str(active_to) > now_iso:
+                ids.append(str(row["resident_id"]))
+        return ids
+
+    def list_all_vendor_quotes(
+        self, product_query: str | None = None, access_token: str | None = None
+    ) -> list[VendorQuoteResponse]:
+        query = (
+            self._client(access_token)
+            .table("vendor_quotes")
+            .select("id, vendor_id, product, unit, price, availability, quote_time, source_type")
+        )
+        if product_query:
+            query = query.ilike("product", f"%{product_query.strip()}%")
+        res = query.order("price").execute()
+        return [map_vendor_quote(r) for r in (res.data or [])]
+
+    def create_group_order_proposal(
+        self,
+        vendor_id: str,
+        product: str,
+        total_quantity: float,
+        unit: str,
+        unit_price: float,
+        source_type: str,
+        expires_at: datetime,
+        shares: list[dict[str, Any]],
+        price_snapshot_hash: str,
+        request_ids: list[str],
+        access_token: str | None = None,
+    ) -> GroupOrderResponse:
+        client = self._client(access_token)
+        total_estimate = round(total_quantity * unit_price, 2)
+        order_res = (
+            client.table("group_orders")
+            .insert(
+                {
+                    "proposal_status": "open_for_approval",
+                    "vendor_id": vendor_id,
+                    "total_estimate": total_estimate,
+                    "approval_status": "pending",
+                    "order_status": "pending",
+                    "source_type": source_type,
+                    "expires_at": expires_at.isoformat(),
+                    "price_snapshot_hash": price_snapshot_hash,
+                }
+            )
+            .execute()
+        )
+        order_id = str(order_res.data[0]["id"])
+        client.table("group_order_items").insert(
+            {
+                "group_order_id": order_id,
+                "product": product,
+                "quantity": total_quantity,
+                "unit": unit,
+                "unit_price": unit_price,
+                "line_total": total_estimate,
+            }
+        ).execute()
+        for share in shares:
+            client.table("order_participants").insert(
+                {
+                    "group_order_id": order_id,
+                    "resident_id": share["resident_id"],
+                    "quantity_share": share["quantity_share"],
+                    "amount_share": share["amount_share"],
+                    "approval_status": "pending",
+                }
+            ).execute()
+        if request_ids:
+            client.table("grocery_requests").update({"status": "aggregated"}).in_(
+                "id", request_ids
+            ).execute()
+        return self.get_group_order_by_id(order_id, access_token) or map_group_order(
+            order_res.data[0]
+        )
+
+    def update_group_order_status(
+        self, order_id: str, order_status: str, access_token: str | None = None
+    ) -> GroupOrderResponse | None:
+        self._client(access_token).table("group_orders").update(
+            {"order_status": order_status}
+        ).eq("id", order_id).execute()
+        return self.get_group_order_by_id(order_id, access_token)
+
+    def update_group_order_price_invalidate_approvals(
+        self,
+        order_id: str,
+        new_total_estimate: float,
+        price_snapshot_hash: str,
+        access_token: str | None = None,
+    ) -> GroupOrderResponse | None:
+        client = self._client(access_token)
+        client.table("group_orders").update(
+            {
+                "total_estimate": new_total_estimate,
+                "approval_status": "pending",
+                "proposal_status": "open_for_approval",
+                "order_status": "pending",
+                "price_snapshot_hash": price_snapshot_hash,
+            }
+        ).eq("id", order_id).execute()
+        client.table("order_participants").update(
+            {"approval_status": "pending", "approved_at": None}
+        ).eq("group_order_id", order_id).execute()
+        return self.get_group_order_by_id(order_id, access_token)
+
+    def mark_booking_reminder_sent(
+        self, booking_id: str, access_token: str | None = None
+    ) -> None:
+        self._client(access_token).table("bookings").update(
+            {"reminder_sent_at": datetime.now(timezone.utc).isoformat()}
+        ).eq("id", booking_id).execute()
+
+    def create_notification(
+        self,
+        recipient_id: str,
+        channel: str,
+        event_type: str,
+        title: str,
+        body: str,
+        delivery_status: str = "sent",
+        safe_error_details: str | None = None,
+        access_token: str | None = None,
+    ) -> NotificationResponse:
+        res = (
+            self._client(access_token)
+            .table("notifications")
+            .insert(
+                {
+                    "recipient_id": recipient_id,
+                    "channel": channel,
+                    "event_type": event_type,
+                    "title": title,
+                    "body": body,
+                    "delivery_status": delivery_status,
+                    "safe_error_details": safe_error_details,
+                }
+            )
+            .execute()
+        )
+        return map_notification(res.data[0])
+
+    def list_notifications(
+        self, recipient_id: str, limit: int = 30, access_token: str | None = None
+    ) -> list[NotificationResponse]:
+        res = (
+            self._client(access_token)
+            .table("notifications")
+            .select("*")
+            .eq("recipient_id", recipient_id)
+            .order("sent_at", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        return [map_notification(r) for r in (res.data or [])]
+
+    def mark_notification_read(
+        self, notification_id: str, recipient_id: str, access_token: str | None = None
+    ) -> NotificationResponse | None:
+        res = (
+            self._client(access_token)
+            .table("notifications")
+            .update({"read_at": datetime.now(timezone.utc).isoformat()})
+            .eq("id", notification_id)
+            .eq("recipient_id", recipient_id)
+            .execute()
+        )
+        rows = res.data or []
+        return map_notification(rows[0]) if rows else None
+
+    def record_audit_log(
+        self,
+        actor_id: str,
+        action: str,
+        entity_type: str,
+        entity_id: str,
+        metadata: dict[str, Any] | None = None,
+        access_token: str | None = None,
+    ) -> AuditLogResponse:
+        res = (
+            self._client(access_token)
+            .table("audit_logs")
+            .insert(
+                {
+                    "actor_id": actor_id,
+                    "action": action,
+                    "entity_type": entity_type,
+                    "entity_id": entity_id,
+                    "metadata": metadata or {},
+                }
+            )
+            .execute()
+        )
+        return map_audit_log(res.data[0])
+
+    def list_audit_logs(
+        self, limit: int = 50, access_token: str | None = None
+    ) -> list[AuditLogResponse]:
+        res = (
+            self._client(access_token)
+            .table("audit_logs")
+            .select("*")
+            .order("timestamp", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        return [map_audit_log(r) for r in (res.data or [])]
+
+    def record_agent_log(
+        self,
+        execution_id: str,
+        actor_id: str,
+        agent: str,
+        tool: str,
+        exec_status: str,
+        input_summary: dict[str, Any],
+        safe_result_summary: dict[str, Any],
+        error_code: str | None = None,
+        idempotency_key: str | None = None,
+        started_at: datetime | None = None,
+        finished_at: datetime | None = None,
+        access_token: str | None = None,
+    ) -> AgentExecutionSummary:
+        now = datetime.now(timezone.utc)
+        res = (
+            self._client(access_token)
+            .table("agent_execution_logs")
+            .insert(
+                {
+                    "execution_id": execution_id,
+                    "actor_id": actor_id,
+                    "agent": agent,
+                    "tool": tool,
+                    "status": exec_status,
+                    "input_summary": input_summary,
+                    "safe_result_summary": safe_result_summary,
+                    "error_code": error_code,
+                    "idempotency_key": idempotency_key,
+                    "started_at": (started_at or now).isoformat(),
+                    "finished_at": (finished_at or now).isoformat(),
+                }
+            )
+            .execute()
+        )
+        return map_agent_log(res.data[0])
+
+    def list_agent_logs(
+        self,
+        actor_id: str | None = None,
+        execution_id: str | None = None,
+        limit: int = 100,
+        access_token: str | None = None,
+    ) -> list[AgentExecutionSummary]:
+        query = self._client(access_token).table("agent_execution_logs").select("*")
+        if actor_id is not None:
+            query = query.eq("actor_id", actor_id)
+        if execution_id is not None:
+            query = query.eq("execution_id", execution_id)
+        res = query.order("started_at", desc=True).limit(limit).execute()
+        return [map_agent_log(r) for r in (res.data or [])]
+
+    def get_idempotency_record(
+        self, idempotency_key: str, actor_id: str, access_token: str | None = None
+    ) -> dict[str, Any] | None:
+        res = (
+            self._client(access_token)
+            .table("idempotency_records")
+            .select("result_json")
+            .eq("idempotency_key", idempotency_key)
+            .eq("actor_id", actor_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return rows[0]["result_json"] if rows else None
+
+    def save_idempotency_record(
+        self,
+        idempotency_key: str,
+        actor_id: str,
+        tool_name: str,
+        result_json: dict[str, Any],
+        access_token: str | None = None,
+    ) -> None:
+        self._client(access_token).table("idempotency_records").upsert(
+            {
+                "idempotency_key": idempotency_key,
+                "actor_id": actor_id,
+                "tool_name": tool_name,
+                "result_json": result_json,
+            },
+            on_conflict="idempotency_key",
+        ).execute()

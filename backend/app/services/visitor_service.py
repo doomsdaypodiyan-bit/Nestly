@@ -15,6 +15,7 @@ from app.schemas.visitor import (
     VisitorStatus,
 )
 from app.services.common import require_roles
+from app.services.notification_service import send_safe_notification
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -42,7 +43,7 @@ def register_visitor(
             detail="Residents can only register visitors for their own active apartment.",
             error_code="APARTMENT_ACCESS_DENIED",
         )
-    return repo.create_visitor(
+    visitor = repo.create_visitor(
         host_apartment_id=apt_id,
         visitor_name=payload.visitor_name,
         purpose=payload.purpose,
@@ -51,6 +52,24 @@ def register_visitor(
         created_by=actor.id,
         access_token=access_token,
     )
+    repo.record_audit_log(
+        actor_id=actor.id,
+        action="visitor_registered",
+        entity_type="visitor",
+        entity_id=visitor.id,
+        metadata={"host_apartment_id": apt_id},
+        access_token=access_token,
+    )
+    for host_resident_id in repo.list_resident_ids_for_apartment(apt_id, access_token):
+        send_safe_notification(
+            repo=repo,
+            recipient_id=host_resident_id,
+            event_type="visitor_approval_requested",
+            title="Visitor approval requested",
+            body=f"{visitor.visitor_name} ({visitor.purpose}) is awaiting your approval.",
+            access_token=access_token,
+        )
+    return visitor
 
 
 def list_visitors(
@@ -125,7 +144,7 @@ def decide_visitor_approval(
             error_code="VISITOR_EXPIRED",
         )
 
-    return repo.record_visitor_approval(
+    updated = repo.record_visitor_approval(
         visitor_id=visitor_id,
         resident_id=actor.id,
         decision=payload.decision,
@@ -133,6 +152,24 @@ def decide_visitor_approval(
         note=payload.note,
         access_token=access_token,
     )
+    repo.record_audit_log(
+        actor_id=actor.id,
+        action=f"visitor_{payload.decision.value}",
+        entity_type="visitor",
+        entity_id=visitor_id,
+        metadata={"decision": payload.decision.value},
+        access_token=access_token,
+    )
+    if visitor.created_by != actor.id:
+        send_safe_notification(
+            repo=repo,
+            recipient_id=visitor.created_by,
+            event_type=f"visitor_{payload.decision.value}",
+            title=f"Visitor {payload.decision.value}",
+            body=f"Resident {payload.decision.value} entry for {visitor.visitor_name}.",
+            access_token=access_token,
+        )
+    return updated
 
 
 def record_visitor_entry(
@@ -166,13 +203,31 @@ def record_visitor_entry(
             detail="Entry denied: visitor approval has expired.",
             error_code="VISITOR_EXPIRED",
         )
-    return repo.record_visitor_gate_event(
+    log = repo.record_visitor_gate_event(
         visitor_id=visitor_id,
         guard_profile_id=actor.id,
         event_type="entry",
         new_visitor_status=VisitorStatus.CHECKED_IN,
         access_token=access_token,
     )
+    repo.record_audit_log(
+        actor_id=actor.id,
+        action="visitor_gate_entry",
+        entity_type="visitor",
+        entity_id=visitor_id,
+        metadata={"event_type": "entry"},
+        access_token=access_token,
+    )
+    for host_resident_id in repo.list_resident_ids_for_apartment(visitor.host_apartment_id, access_token):
+        send_safe_notification(
+            repo=repo,
+            recipient_id=host_resident_id,
+            event_type="visitor_checked_in",
+            title="Visitor checked in at gate",
+            body=f"{visitor.visitor_name} entered the community.",
+            access_token=access_token,
+        )
+    return log
 
 
 def record_visitor_exit(
@@ -200,10 +255,19 @@ def record_visitor_exit(
             detail=f"Exit cannot be logged when visitor status is '{visitor.status.value}'.",
             error_code="INVALID_VISITOR_STATE",
         )
-    return repo.record_visitor_gate_event(
+    log = repo.record_visitor_gate_event(
         visitor_id=visitor_id,
         guard_profile_id=actor.id,
         event_type="exit",
         new_visitor_status=VisitorStatus.CHECKED_OUT,
         access_token=access_token,
     )
+    repo.record_audit_log(
+        actor_id=actor.id,
+        action="visitor_gate_exit",
+        entity_type="visitor",
+        entity_id=visitor_id,
+        metadata={"event_type": "exit"},
+        access_token=access_token,
+    )
+    return log

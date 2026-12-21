@@ -68,3 +68,46 @@ def test_admin_assigns_technician_and_technician_progresses_work_order(
     assert resolved.status_code == 200
     assert resolved.json()["status"] == "resolved"
     assert resolved.json()["resolution_note"] == "Replaced valve washer."
+
+
+def test_eligible_technician_lookup_and_no_available_technician_escalation(
+    client: TestClient,
+    test_repo,
+) -> None:
+    # Carlos has plumbing + hvac skills and is available
+    res = client.get(
+        "/api/technicians/eligible?category=plumbing",
+        headers={"Authorization": "Bearer token-admin"},
+    )
+    assert res.status_code == 200
+    eligible = res.json()
+    assert len(eligible) == 1
+    assert eligible[0]["skill_match"] is True
+    assert eligible[0]["active_workload"] == 0
+
+    # Resident cannot query eligible technicians
+    forbidden = client.get(
+        "/api/technicians/eligible",
+        headers={"Authorization": "Bearer token-resident-1"},
+    )
+    assert forbidden.status_code == 403
+
+    # Mark technician busy -> orchestrator returns failure/escalation notice
+    test_repo.technicians[0] = test_repo.technicians[0].model_copy(
+        update={"availability_status": "busy"}
+    )
+    empty = client.get(
+        "/api/technicians/eligible",
+        headers={"Authorization": "Bearer token-admin"},
+    )
+    assert empty.status_code == 200
+    assert empty.json() == []
+
+    agent_resp = client.post(
+        "/api/agent/execute",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"request": "Find eligible plumber technicians"},
+    )
+    assert agent_resp.status_code == 200
+    assert agent_resp.json()["final_status"] == "failed"
+    assert agent_resp.json()["tool_traces"][0]["error_code"] == "NO_AVAILABLE_TECHNICIAN"

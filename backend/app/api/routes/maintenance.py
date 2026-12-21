@@ -10,6 +10,8 @@ from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse
 from app.schemas.common import ErrorResponse
 from app.schemas.complaint import (
+    ComplaintCategory,
+    EligibleTechnicianResponse,
     TechnicianResponse,
     WorkOrderCreate,
     WorkOrderListResponse,
@@ -36,6 +38,27 @@ def list_technicians(
     """Return active technicians for admin dispatch or technician view."""
     return maintenance_service.list_technicians(
         actor=current_user, repo=repo, access_token=identity.access_token
+    )
+
+
+@router.get(
+    "/technicians/eligible",
+    response_model=list[EligibleTechnicianResponse],
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+    summary="List eligible available technicians ranked by skill and workload",
+)
+def list_eligible_technicians(
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+    category: ComplaintCategory | None = Query(default=None),
+) -> list[EligibleTechnicianResponse]:
+    """Return available technicians sorted by skill match and fewest active orders."""
+    return maintenance_service.get_eligible_technicians(
+        actor=current_user,
+        category=category,
+        repo=repo,
+        access_token=identity.access_token,
     )
 
 

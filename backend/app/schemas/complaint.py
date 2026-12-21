@@ -74,7 +74,12 @@ class ComplaintResponse(BaseModel):
     description: str
     priority: ComplaintPriority
     ai_suggested_priority: ComplaintPriority | None = None
+    ai_suggested_category: ComplaintCategory | None = None
+    ai_confidence: float | None = None
+    ai_reason: str | None = None
     status: ComplaintStatus
+    resolution_confirmed_by: str | None = None
+    resolution_confirmed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -160,3 +165,31 @@ class WorkOrderListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class ComplaintClassificationResponse(BaseModel):
+    """Advisory AI classification & urgency suggestion (kept separate from operational status)."""
+
+    complaint_id: str
+    suggested_category: ComplaintCategory
+    suggested_priority: ComplaintPriority
+    confidence: float
+    reason: str
+    requires_human_review: bool
+    source: str
+
+
+class EligibleTechnicianResponse(BaseModel):
+    """Technician ranked by skill match and current workload."""
+
+    technician: TechnicianResponse
+    skill_match: bool
+    active_workload: int
+
+
+class ConfirmResolutionRequest(BaseModel):
+    """Resident/admin resolution confirmation payload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=500)

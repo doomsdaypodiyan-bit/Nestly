@@ -5,15 +5,17 @@ Nestly is a role-based residential community web platform powered by a central *
 
 ---
 
-## Current Status: Sprint 1 (Week 1 Vertical Slice)
+## Current Status: MVP Complete (Weeks 1–8)
 
-Completed in Sprint 1:
-- React + TypeScript + Vite + Tailwind CSS app shell (`frontend/`)
-- FastAPI backend (`backend/`) with modular `api/routes`, `schemas`, `services`, `database`, and `tests`
-- Supabase SQL migrations (`supabase/migrations/001_sprint1_schema.sql`, `002_sprint1_rls.sql`) and seed script (`supabase/seed.sql` + `backend/scripts/seed_demo.py`)
-- Supabase Auth integration with server-validated role resolution (`GET /api/me`, `GET /api/profile`)
-- Complaint submission & retrieval vertical slice (`POST /api/complaints`, `GET /api/complaints`, `GET /api/complaints/{id}`)
-- Automated API & cross-user authorization test suite (`pytest`)
+Implemented features:
+- **Role-based Authentication & Isolation**: Supabase Auth JWT validation via FastAPI (`GET /api/me`, `PATCH /api/profile`), PostgreSQL Row-Level Security (`resident`, `admin`, `security`, `technician`).
+- **Community Orchestrator & Specialist Agents** (`POST /api/agent/execute`, `GET /api/agent/executions`, `GET /api/agent/metrics`): Gemini JSON planning with deterministic fallback, allowlisted typed `ToolRegistry`, idempotency caching, secret scrubbing, bounded retries, and strict human-approval gates.
+- **Maintenance & Complaints**: Complaint submission, advisory AI classification (`POST /api/complaints/{id}/classify`), skill/workload-ranked eligible technician lookup (`GET /api/technicians/eligible`), work-order dispatch & lifecycle progression, and resolution confirmation (`POST /api/complaints/{id}/confirm-resolution`).
+- **Visitor & Security Gate**: Expected visitor registration, explicit host resident approval/rejection, and security entry/exit validation (`403 VISITOR_NOT_AUTHORIZED` when pending/rejected/expired).
+- **Grocery Demand & Group Procurement**: Unit-normalized aggregation (`g -> kg`, `ml -> liter`) with mismatch warnings, demo/real labeled vendor comparison (`GET /api/vendors/compare`), admin proposals, resident share approvals, and price-change approval invalidation.
+- **Facility Booking & Notifications**: Conflict-checked booking with Postgres exclusion constraints, in-app notifications, simulated `email_sink` reminders (`POST /api/bookings/{id}/reminder`), and admin audit logs (`GET /api/audit-logs`).
+
+See [`docs/architecture.md`](docs/architecture.md) and [`docs/demo-script.md`](docs/demo-script.md).
 
 ---
 
@@ -23,26 +25,35 @@ Completed in Sprint 1:
 Nestly/
 ├── backend/
 │   ├── app/
-│   │   ├── api/routes/         # health, auth (/api/me), complaints
+│   │   ├── agents/             # CommunityOrchestrator, ToolRegistry, AgentState
+│   │   ├── api/routes/         # health, auth, complaints, maintenance, visitors, grocery, facilities, notifications, agents
 │   │   ├── core/               # config, security, error handling
-│   │   ├── database/           # Supabase client & repository layer
+│   │   ├── database/           # Supabase client, mappers & repository layer
 │   │   ├── schemas/            # Pydantic request/response contracts
-│   │   └── services/           # Business rules & authorization checks
-│   ├── scripts/seed_demo.py    # Idempotent demo user & sample data seeder
-│   ├── tests/                  # pytest API & authorization tests
+│   │   └── services/           # Business rules, notifications & authorization checks
+│   ├── scripts/seed_demo.py    # Idempotent demo users & Sprint 1 seeder
+│   ├── scripts/seed_week2.py   # Week 2+ vendors, technicians & facilities seeder
+│   ├── tests/                  # 26 pytest happy-path, failure-path & authorization tests
 │   └── .env.example
 ├── frontend/
 │   ├── src/
-│   │   ├── components/         # Navbar, AuthForm, ComplaintForm, ComplaintList
+│   │   ├── components/         # AgentConciergePanel, NotificationsPanel, Complaint*, Maintenance*, Visitors*, Grocery*, Facilities*, Profile*
 │   │   ├── lib/                # Supabase client & FastAPI API client
 │   │   └── types/              # TypeScript interfaces
 │   └── .env.example
 ├── supabase/
 │   ├── migrations/
 │   │   ├── 001_sprint1_schema.sql
-│   │   └── 002_sprint1_rls.sql
+│   │   ├── 002_sprint1_rls.sql
+│   │   ├── 003_week2_core_domains.sql
+│   │   ├── 004_week2_rls.sql
+│   │   ├── 005_week3_7_platform.sql
+│   │   └── 006_week3_7_rls.sql
+│   ├── apply_week2_to_week7.sql
 │   └── seed.sql
 └── docs/
+    ├── architecture.md
+    ├── demo-script.md
     └── sprint1-notes.md
 ```
 
@@ -59,9 +70,11 @@ Nestly/
 ## 1. Supabase Database & Auth Setup
 
 1. Open your Supabase project → **SQL Editor**.
-2. Run [`supabase/migrations/001_sprint1_schema.sql`](supabase/migrations/001_sprint1_schema.sql) to create `profiles`, `apartments`, `resident_apartments`, `technicians`, `complaints`, indexes, and the `handle_new_user` trigger.
-3. Run [`supabase/migrations/002_sprint1_rls.sql`](supabase/migrations/002_sprint1_rls.sql) to enable Row-Level Security (RLS) policies and role-escalation protection.
-4. *(Optional)* Run [`supabase/seed.sql`](supabase/seed.sql) for the fictional apartments, or run `backend/scripts/seed_demo.py` after configuring `backend/.env` (step 2) to seed apartments, demo Auth users, profiles, and sample complaints in one step.
+2. Run [`supabase/migrations/001_sprint1_schema.sql`](supabase/migrations/001_sprint1_schema.sql) and [`supabase/migrations/002_sprint1_rls.sql`](supabase/migrations/002_sprint1_rls.sql).
+3. Run [`supabase/apply_week2_to_week7.sql`](supabase/apply_week2_to_week7.sql) (combines `003`–`006` for core domains, notifications, audit logs, idempotency, and agent logs).
+4. After configuring `backend/.env`, run both seeders:
+   - `./.venv/bin/python scripts/seed_demo.py`
+   - `./.venv/bin/python scripts/seed_week2.py`
 
 ---
 

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
+  Bell,
+  Bot,
   Calendar,
   DoorOpen,
   Home,
@@ -8,6 +10,7 @@ import {
   User,
   Wrench,
 } from 'lucide-react'
+import { AgentConciergePanel } from './components/AgentConciergePanel'
 import { AuthForm } from './components/AuthForm'
 import { ComplaintForm } from './components/ComplaintForm'
 import { ComplaintList } from './components/ComplaintList'
@@ -15,17 +18,20 @@ import { FacilitiesPanel } from './components/FacilitiesPanel'
 import { GroceryPanel } from './components/GroceryPanel'
 import { MaintenancePanel } from './components/MaintenancePanel'
 import { Navbar } from './components/Navbar'
+import { NotificationsPanel } from './components/NotificationsPanel'
 import { ProfilePanel } from './components/ProfilePanel'
 import { VisitorsPanel } from './components/VisitorsPanel'
 import {
   ApiClientError,
   fetchApartments,
+  fetchAuditLogs,
   fetchBookings,
   fetchComplaints,
   fetchCurrentUser,
   fetchFacilities,
   fetchGroceryRequests,
   fetchGroupOrders,
+  fetchNotifications,
   fetchTechnicians,
   fetchVendors,
   fetchVisitors,
@@ -34,12 +40,14 @@ import {
 import { supabase } from './lib/supabase'
 import type {
   ApartmentRecord,
+  AuditLogEntry,
   Booking,
   Complaint,
   CurrentUser,
   Facility,
   GroceryRequest,
   GroupOrder,
+  NotificationItem,
   Technician,
   UserRole,
   Vendor,
@@ -47,30 +55,45 @@ import type {
   WorkOrder,
 } from './types/nestly'
 
-type TabKey = 'complaints' | 'visitors' | 'grocery' | 'facilities' | 'work_orders' | 'profile'
+type TabKey =
+  | 'concierge'
+  | 'complaints'
+  | 'visitors'
+  | 'grocery'
+  | 'facilities'
+  | 'work_orders'
+  | 'notifications'
+  | 'profile'
 
 const ROLE_TABS: Record<UserRole, { key: TabKey; label: string }[]> = {
   resident: [
+    { key: 'concierge', label: 'AI Concierge' },
     { key: 'complaints', label: 'Complaints' },
     { key: 'visitors', label: 'Visitors' },
     { key: 'grocery', label: 'Grocery & Orders' },
     { key: 'facilities', label: 'Facilities' },
+    { key: 'notifications', label: 'Notifications' },
     { key: 'profile', label: 'Profile' },
   ],
   admin: [
+    { key: 'concierge', label: 'AI Concierge' },
     { key: 'complaints', label: 'Complaints' },
     { key: 'work_orders', label: 'Maintenance Dispatch' },
     { key: 'visitors', label: 'Visitors' },
     { key: 'grocery', label: 'Grocery & Orders' },
     { key: 'facilities', label: 'Facilities' },
+    { key: 'notifications', label: 'Notifications & Audit' },
     { key: 'profile', label: 'Profile' },
   ],
   security: [
     { key: 'visitors', label: 'Security Gate' },
+    { key: 'concierge', label: 'AI Concierge' },
+    { key: 'notifications', label: 'Notifications' },
     { key: 'profile', label: 'Profile' },
   ],
   technician: [
     { key: 'work_orders', label: 'Assigned Work Orders' },
+    { key: 'notifications', label: 'Notifications' },
     { key: 'profile', label: 'Profile' },
   ],
 }
@@ -94,6 +117,9 @@ export function App() {
   const [groupOrders, setGroupOrders] = useState<GroupOrder[]>([])
   const [facilities, setFacilities] = useState<Facility[]>([])
   const [bookings, setBookings] = useState<Booking[]>([])
+  const [notifications, setNotifications] = useState<NotificationItem[]>([])
+  const [unreadCount, setUnreadCount] = useState(0)
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([])
 
   const [loadingDomain, setLoadingDomain] = useState(false)
   const [domainError, setDomainError] = useState<string | null>(null)
@@ -145,6 +171,24 @@ export function App() {
       if (actor.role === 'admin' || actor.role === 'technician') {
         tasks.push(fetchTechnicians(token).then(setTechnicians))
         tasks.push(fetchWorkOrders(token).then((r) => setWorkOrders(r.items)))
+      }
+      tasks.push(
+        fetchNotifications(token)
+          .then((r) => {
+            setNotifications(r.items)
+            setUnreadCount(r.unread_count)
+          })
+          .catch(() => {
+            setNotifications([])
+            setUnreadCount(0)
+          }),
+      )
+      if (actor.role === 'admin') {
+        tasks.push(
+          fetchAuditLogs(token)
+            .then(setAuditLogs)
+            .catch(() => setAuditLogs([])),
+        )
       }
       await Promise.all(tasks)
     } catch (err) {
@@ -204,7 +248,13 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Navbar user={user} onSignOut={handleSignOut} signingOut={signingOut} />
+      <Navbar
+        user={user}
+        unreadCount={unreadCount}
+        onOpenNotifications={user ? () => setActiveTab('notifications') : undefined}
+        onSignOut={handleSignOut}
+        signingOut={signingOut}
+      />
 
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         {!authReady ? (
@@ -252,7 +302,7 @@ export function App() {
                   <p className="mt-1 text-sm text-slate-500">
                     Role:{' '}
                     <span className="font-medium capitalize text-slate-800">{user.role}</span> ·
-                    Week 2 Core Domains
+                    Multi-Agent Community Platform
                   </p>
                 </div>
 
@@ -316,6 +366,8 @@ export function App() {
                         : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                     }`}
                   >
+                    {tab.key === 'concierge' && <Bot className="h-3.5 w-3.5" />}
+                    {tab.key === 'notifications' && <Bell className="h-3.5 w-3.5" />}
                     {tab.key === 'profile' && <User className="h-3.5 w-3.5" />}
                     {tab.label}
                   </button>
@@ -330,6 +382,14 @@ export function App() {
               </div>
             )}
 
+            {activeTab === 'concierge' && (
+              <AgentConciergePanel
+                accessToken={accessToken}
+                user={user}
+                onWorkflowCompleted={() => void refreshRoleData(accessToken, user)}
+              />
+            )}
+
             {activeTab === 'complaints' && (user.role === 'resident' || user.role === 'admin') && (
               <div className="space-y-6">
                 {user.role === 'resident' && (
@@ -340,6 +400,7 @@ export function App() {
                   />
                 )}
                 <ComplaintList
+                  accessToken={accessToken}
                   role={user.role}
                   complaints={complaints}
                   loading={loadingDomain}
@@ -396,6 +457,17 @@ export function App() {
                 bookings={bookings}
                 loading={loadingDomain}
                 error={null}
+                onRefresh={() => void refreshRoleData(accessToken, user)}
+              />
+            )}
+
+            {activeTab === 'notifications' && (
+              <NotificationsPanel
+                accessToken={accessToken}
+                user={user}
+                notifications={notifications}
+                auditLogs={auditLogs}
+                loading={loadingDomain}
                 onRefresh={() => void refreshRoleData(accessToken, user)}
               />
             )}

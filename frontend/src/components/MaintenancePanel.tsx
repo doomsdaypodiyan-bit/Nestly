@@ -1,7 +1,19 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { AlertCircle, CheckCircle2, RefreshCw, Wrench } from 'lucide-react'
-import { ApiClientError, assignWorkOrder, updateWorkOrderStatus } from '../lib/api'
-import type { Complaint, CurrentUser, Technician, WorkOrder, WorkOrderStatus } from '../types/nestly'
+import {
+  ApiClientError,
+  assignWorkOrder,
+  fetchEligibleTechnicians,
+  updateWorkOrderStatus,
+} from '../lib/api'
+import type {
+  Complaint,
+  CurrentUser,
+  EligibleTechnician,
+  Technician,
+  WorkOrder,
+  WorkOrderStatus,
+} from '../types/nestly'
 
 interface MaintenancePanelProps {
   accessToken: string
@@ -26,6 +38,7 @@ export function MaintenancePanel({
 }: MaintenancePanelProps) {
   const [complaintId, setComplaintId] = useState(complaints[0]?.id ?? '')
   const [technicianId, setTechnicianId] = useState(technicians[0]?.id ?? '')
+  const [eligibleTechs, setEligibleTechs] = useState<EligibleTechnician[]>([])
   const [notesByOrder, setNotesByOrder] = useState<Record<string, string>>({})
   const [busyId, setBusyId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -33,7 +46,15 @@ export function MaintenancePanel({
 
   const assignableComplaints = complaints.filter((c) => c.status === 'submitted' || c.status === 'triaged')
   const selectedComplaintId = complaintId || assignableComplaints[0]?.id || ''
-  const selectedTechId = technicianId || technicians[0]?.id || ''
+  const selectedComplaint = assignableComplaints.find((c) => c.id === selectedComplaintId)
+  const selectedTechId = technicianId || eligibleTechs[0]?.technician.id || technicians[0]?.id || ''
+
+  useEffect(() => {
+    if (user.role !== 'admin') return
+    void fetchEligibleTechnicians(accessToken, selectedComplaint?.category)
+      .then(setEligibleTechs)
+      .catch(() => setEligibleTechs([]))
+  }, [accessToken, user.role, selectedComplaint?.category, workOrders])
 
   async function handleAssign(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -121,17 +142,23 @@ export function MaintenancePanel({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">Technician</label>
+              <label className="block text-xs font-medium text-slate-700">Technician (skill &amp; workload ranked)</label>
               <select
                 value={selectedTechId}
                 onChange={(e) => setTechnicianId(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
-                {technicians.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.display_name} ({t.skills.join(', ') || 'general'})
-                  </option>
-                ))}
+                {eligibleTechs.length > 0
+                  ? eligibleTechs.map((item) => (
+                      <option key={item.technician.id} value={item.technician.id}>
+                        {item.technician.display_name} · {item.skill_match ? 'Skill Match' : 'General'} · Active: {item.active_workload}
+                      </option>
+                    ))
+                  : technicians.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.display_name} ({t.skills.join(', ') || 'general'})
+                      </option>
+                    ))}
               </select>
             </div>
 

@@ -66,9 +66,30 @@ export interface Complaint {
   description: string
   priority: ComplaintPriority
   ai_suggested_priority: ComplaintPriority | null
+  ai_suggested_category: ComplaintCategory | null
+  ai_confidence: number | null
+  ai_reason: string | null
   status: ComplaintStatus
+  resolution_confirmed_by: string | null
+  resolution_confirmed_at: string | null
   created_at: string
   updated_at: string
+}
+
+export interface ComplaintClassification {
+  complaint_id: string
+  suggested_category: ComplaintCategory
+  suggested_priority: ComplaintPriority
+  confidence: number
+  reason: string
+  requires_human_review: boolean
+  source: string
+}
+
+export interface EligibleTechnician {
+  technician: Technician
+  skill_match: boolean
+  active_workload: number
 }
 
 export interface ComplaintListResponse {
@@ -260,4 +281,119 @@ export interface FacilityAvailability {
   facility: Facility
   date: string
   confirmed_bookings: Booking[]
+}
+
+export interface AggregatedDemandItem {
+  product: string
+  normalized_unit: string
+  total_quantity: number
+  requested_for: string
+  request_count: number
+  resident_ids: string[]
+  request_ids: string[]
+}
+
+export interface DemandAggregation {
+  items: AggregatedDemandItem[]
+  unit_mismatches: string[]
+}
+
+export interface VendorComparisonOption {
+  vendor_id: string
+  vendor_name: string
+  location_area: string
+  product: string
+  unit: string
+  unit_price: number
+  available: boolean
+  quote_time: string
+  source_type: 'real' | 'demo'
+}
+
+export interface NotificationItem {
+  id: string
+  recipient_id: string
+  channel: string
+  event_type: string
+  title: string
+  body: string
+  delivery_status: string
+  safe_error_details: string | null
+  sent_at: string
+  read_at: string | null
+}
+
+export interface NotificationListResponse {
+  items: NotificationItem[]
+  unread_count: number
+}
+
+export interface AuditLogEntry {
+  id: string
+  actor_id: string
+  action: string
+  entity_type: string
+  entity_id: string
+  timestamp: string
+  metadata: Record<string, unknown>
+}
+
+export type AgentExecutionStatus =
+  | 'running'
+  | 'completed'
+  | 'pending_approval'
+  | 'failed'
+  | 'blocked'
+
+export interface AgentToolTrace {
+  step: number
+  agent: string
+  tool: string
+  status: string
+  input_summary: Record<string, unknown>
+  safe_result_summary: Record<string, unknown>
+  error_code: string | null
+  timestamp: string
+}
+
+export interface AgentExecuteResponse {
+  execution_id: string
+  actor_id: string
+  actor_role: string
+  domain: string
+  specialist_agent: string
+  intent: string
+  llm_mode: string
+  approval_state: string
+  final_status: AgentExecutionStatus
+  final_response: string
+  tool_traces: AgentToolTrace[]
+  started_at: string
+  finished_at: string
+}
+
+export interface AgentExecutionSummary {
+  id: string
+  execution_id: string
+  actor_id: string
+  agent: string
+  tool: string
+  status: string
+  input_summary: Record<string, unknown>
+  safe_result_summary: Record<string, unknown>
+  error_code: string | null
+  started_at: string
+  finished_at: string | null
+}
+
+export interface AgentMetrics {
+  total_executions: number
+  completed_count: number
+  pending_approval_count: number
+  blocked_count: number
+  failed_count: number
+  workflow_completion_rate: number
+  tool_execution_success_rate: number
+  approval_enforcement_blocks: number
+  median_latency_ms: number
 }

@@ -15,6 +15,7 @@ from app.schemas.facility import (
     FacilityResponse,
 )
 from app.services.common import require_roles
+from app.services.notification_service import send_safe_notification
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -131,7 +132,7 @@ def create_booking(
             error_code="BOOKING_CONFLICT",
         )
 
-    return repo.create_booking(
+    booking = repo.create_booking(
         facility_id=facility_id,
         resident_id=actor.id,
         start_at=start_utc,
@@ -139,6 +140,33 @@ def create_booking(
         purpose=payload.purpose.strip() if payload.purpose else None,
         access_token=access_token,
     )
+    repo.record_audit_log(
+        actor_id=actor.id,
+        action="facility_booking_created",
+        entity_type="booking",
+        entity_id=booking.id,
+        metadata={"facility_id": facility_id},
+        access_token=access_token,
+    )
+    send_safe_notification(
+        repo=repo,
+        recipient_id=actor.id,
+        event_type="booking_confirmed",
+        title=f"Booking confirmed: {facility.name}",
+        body=f"Reserved {start_utc.strftime('%Y-%m-%d %H:%M')}–{end_utc.strftime('%H:%M')} UTC.",
+        channel="in_app",
+        access_token=access_token,
+    )
+    send_safe_notification(
+        repo=repo,
+        recipient_id=actor.id,
+        event_type="booking_confirmed",
+        title=f"Booking confirmation (Email Sink): {facility.name}",
+        body=f"Reserved {start_utc.strftime('%Y-%m-%d %H:%M')}–{end_utc.strftime('%H:%M')} UTC.",
+        channel="email_sink",
+        access_token=access_token,
+    )
+    return booking
 
 
 def list_bookings(
@@ -196,4 +224,64 @@ def cancel_booking(
             error_code="ALREADY_CANCELLED",
         )
     updated = repo.cancel_booking(booking_id, access_token)
+    repo.record_audit_log(
+        actor_id=actor.id,
+        action="facility_booking_cancelled",
+        entity_type="booking",
+        entity_id=booking_id,
+        metadata={},
+        access_token=access_token,
+    )
+    send_safe_notification(
+        repo=repo,
+        recipient_id=existing.resident_id,
+        event_type="booking_cancelled",
+        title=f"Booking cancelled: {existing.facility_name or 'Facility'}",
+        body=f"Your reservation for {existing.start_at.isoformat()} was cancelled.",
+        access_token=access_token,
+    )
     return updated or existing
+
+
+def send_booking_reminder(
+    actor: CurrentUserResponse,
+    booking_id: str,
+    repo: DataRepository,
+    access_token: str | None = None,
+) -> dict[str, str]:
+    """Send a reminder notification for a confirmed booking (owner resident or admin)."""
+    require_roles(
+        actor,
+        {UserRole.RESIDENT, UserRole.ADMIN},
+        "Your role cannot send booking reminders.",
+    )
+    existing = repo.get_booking_by_id(booking_id, access_token)
+    if existing is None:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Booking not found.",
+            error_code="BOOKING_NOT_FOUND",
+        )
+    if actor.role == UserRole.RESIDENT and existing.resident_id != actor.id:
+        raise ApiError(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot trigger reminders for another resident's booking.",
+            error_code="BOOKING_ACCESS_DENIED",
+        )
+    if existing.status != BookingStatus.CONFIRMED:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Reminders can only be sent for confirmed bookings.",
+            error_code="BOOKING_NOT_CONFIRMED",
+        )
+    repo.mark_booking_reminder_sent(booking_id, access_token)
+    send_safe_notification(
+        repo=repo,
+        recipient_id=existing.resident_id,
+        event_type="booking_reminder",
+        title=f"Upcoming booking reminder: {existing.facility_name or 'Facility'}",
+        body=f"Reminder for your booking starting {existing.start_at.isoformat()}.",
+        channel="email_sink",
+        access_token=access_token,
+    )
+    return {"status": "reminder_recorded", "channel": "email_sink", "booking_id": booking_id}

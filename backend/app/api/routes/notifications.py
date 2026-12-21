@@ -1,0 +1,78 @@
+"""In-app notifications, simulated email-sink, and admin audit log routes."""
+
+from typing import Annotated
+from uuid import UUID
+from fastapi import APIRouter, Depends
+
+from app.api.deps import get_current_user, get_identity, get_repository
+from app.core.security import AuthenticatedIdentity
+from app.database.repository import DataRepository
+from app.schemas.auth import CurrentUserResponse
+from app.schemas.common import ErrorResponse
+from app.schemas.platform import (
+    AuditLogResponse,
+    NotificationListResponse,
+    NotificationResponse,
+)
+from app.services import notification_service
+
+router = APIRouter(prefix="/api", tags=["Notifications & Audit"])
+
+
+@router.get(
+    "/notifications",
+    response_model=NotificationListResponse,
+    responses={401: {"model": ErrorResponse}},
+    summary="List notifications for the signed-in user",
+)
+def list_notifications(
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> NotificationListResponse:
+    """Return in-app and simulated email-sink notifications for the current user."""
+    return notification_service.list_my_notifications(
+        actor=current_user,
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.post(
+    "/notifications/{notification_id}/read",
+    response_model=NotificationResponse,
+    responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+    summary="Mark a notification as read",
+)
+def mark_notification_read(
+    notification_id: UUID,
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> NotificationResponse:
+    """Mark one of the current user's notifications as read."""
+    return notification_service.mark_notification_read(
+        actor=current_user,
+        notification_id=str(notification_id),
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.get(
+    "/audit-logs",
+    response_model=list[AuditLogResponse],
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+    summary="List community audit logs (admin only)",
+)
+def list_audit_logs(
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> list[AuditLogResponse]:
+    """Return scrubbed audit trail records for administrators."""
+    return notification_service.list_audit_logs(
+        actor=current_user,
+        repo=repo,
+        access_token=identity.access_token,
+    )

@@ -69,3 +69,45 @@ def test_facility_booking_prevents_overlap_and_protects_cancellation(
     )
     assert own_cancel.status_code == 200
     assert own_cancel.json()["status"] == "cancelled"
+
+
+def test_booking_confirmation_notifications_and_reminder(client: TestClient) -> None:
+    target = (date.today() + timedelta(days=2)).isoformat()
+    created = client.post(
+        "/api/bookings",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={
+            "facility_id": FACILITY_TENNIS_ID,
+            "start_at": f"{target}T09:00:00Z",
+            "end_at": f"{target}T10:00:00Z",
+            "purpose": "Doubles practice",
+        },
+    ).json()
+
+    notifs = client.get(
+        "/api/notifications",
+        headers={"Authorization": "Bearer token-resident-1"},
+    ).json()
+    channels = {n["channel"] for n in notifs["items"]}
+    assert "in_app" in channels
+    assert "email_sink" in channels
+
+    # Resident 2 cannot trigger reminder for Resident 1's booking
+    forbidden = client.post(
+        f"/api/bookings/{created['id']}/reminder",
+        headers={"Authorization": "Bearer token-resident-2"},
+    )
+    assert forbidden.status_code == 403
+
+    reminder = client.post(
+        f"/api/bookings/{created['id']}/reminder",
+        headers={"Authorization": "Bearer token-resident-1"},
+    )
+    assert reminder.status_code == 200
+    assert reminder.json()["status"] == "reminder_recorded"
+    assert reminder.json()["channel"] == "email_sink"
+
+    # Audit log is visible to admin and includes booking event
+    audit = client.get("/api/audit-logs", headers={"Authorization": "Bearer token-admin"})
+    assert audit.status_code == 200
+    assert any(entry["action"] == "facility_booking_created" for entry in audit.json())

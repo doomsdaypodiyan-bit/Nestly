@@ -22,6 +22,11 @@ from app.schemas.grocery import (
     VendorQuoteResponse,
     VendorResponse,
 )
+from app.schemas.platform import (
+    AgentExecutionSummary,
+    AuditLogResponse,
+    NotificationResponse,
+)
 from app.schemas.visitor import VisitorEntryLogResponse, VisitorResponse, VisitorStatus
 
 
@@ -70,7 +75,22 @@ def map_complaint(row: dict[str, Any]) -> ComplaintResponse:
             if row.get("ai_suggested_priority")
             else None
         ),
+        ai_suggested_category=(
+            ComplaintCategory(row["ai_suggested_category"])
+            if row.get("ai_suggested_category")
+            else None
+        ),
+        ai_confidence=(
+            float(row["ai_confidence"]) if row.get("ai_confidence") is not None else None
+        ),
+        ai_reason=row.get("ai_reason"),
         status=ComplaintStatus(row["status"]),
+        resolution_confirmed_by=(
+            str(row["resolution_confirmed_by"])
+            if row.get("resolution_confirmed_by")
+            else None
+        ),
+        resolution_confirmed_at=row.get("resolution_confirmed_at"),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
@@ -256,4 +276,50 @@ def map_booking(row: dict[str, Any]) -> BookingResponse:
         purpose=row.get("purpose"),
         status=BookingStatus(row["status"]),
         created_at=row["created_at"],
+    )
+
+
+def map_notification(row: dict[str, Any]) -> NotificationResponse:
+    """Map a notifications DB row to NotificationResponse."""
+    return NotificationResponse(
+        id=str(row["id"]),
+        recipient_id=str(row["recipient_id"]),
+        channel=row["channel"],
+        event_type=row["event_type"],
+        title=row["title"],
+        body=row["body"],
+        delivery_status=row["delivery_status"],
+        safe_error_details=row.get("safe_error_details"),
+        sent_at=row["sent_at"],
+        read_at=row.get("read_at"),
+    )
+
+
+def map_audit_log(row: dict[str, Any]) -> AuditLogResponse:
+    """Map an audit_logs DB row to AuditLogResponse."""
+    return AuditLogResponse(
+        id=str(row["id"]),
+        actor_id=str(row["actor_id"]),
+        action=row["action"],
+        entity_type=row["entity_type"],
+        entity_id=row["entity_id"],
+        timestamp=row["timestamp"],
+        metadata=dict(row.get("metadata") or {}),
+    )
+
+
+def map_agent_log(row: dict[str, Any]) -> AgentExecutionSummary:
+    """Map an agent_execution_logs DB row to AgentExecutionSummary."""
+    return AgentExecutionSummary(
+        id=str(row["id"]),
+        execution_id=str(row["execution_id"]),
+        actor_id=str(row["actor_id"]),
+        agent=row["agent"],
+        tool=row["tool"],
+        status=row["status"],
+        input_summary=dict(row.get("input_summary") or {}),
+        safe_result_summary=dict(row.get("safe_result_summary") or {}),
+        error_code=row.get("error_code"),
+        started_at=row["started_at"],
+        finished_at=row.get("finished_at"),
     )

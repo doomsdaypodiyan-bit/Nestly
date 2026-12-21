@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { AlertCircle, Calendar, CheckCircle2, RefreshCw, XCircle } from 'lucide-react'
+import { AlertCircle, Bell, Calendar, CheckCircle2, RefreshCw, XCircle } from 'lucide-react'
 import {
   ApiClientError,
   cancelBooking,
   createBooking,
   fetchFacilityAvailability,
+  sendBookingReminder,
 } from '../lib/api'
 import type { Booking, CurrentUser, Facility, FacilityAvailability } from '../types/nestly'
 
@@ -83,6 +84,26 @@ export function FacilitiesPanel({
       setFeedback({
         type: 'err',
         msg: err instanceof ApiClientError ? err.message : 'Failed to cancel booking.',
+      })
+    } finally {
+      setCancellingId(null)
+    }
+  }
+
+  async function handleReminder(bookingId: string) {
+    setFeedback(null)
+    setCancellingId(bookingId)
+    try {
+      const res = await sendBookingReminder(accessToken, bookingId)
+      setFeedback({
+        type: 'ok',
+        msg: `Booking reminder recorded via ${res.channel} (simulated email sink).`,
+      })
+      onRefresh()
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        msg: err instanceof ApiClientError ? err.message : 'Failed to send booking reminder.',
       })
     } finally {
       setCancellingId(null)
@@ -262,15 +283,26 @@ export function FacilitiesPanel({
                     {b.status}
                   </span>
                   {b.status === 'confirmed' && (
-                    <button
-                      type="button"
-                      disabled={cancellingId === b.id}
-                      onClick={() => void handleCancel(b.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                    >
-                      <XCircle className="h-3.5 w-3.5" />
-                      Cancel
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={cancellingId === b.id}
+                        onClick={() => void handleReminder(b.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                      >
+                        <Bell className="h-3.5 w-3.5" />
+                        Reminder
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cancellingId === b.id}
+                        onClick={() => void handleCancel(b.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Cancel
+                      </button>
+                    </>
                   )}
                 </div>
               </li>

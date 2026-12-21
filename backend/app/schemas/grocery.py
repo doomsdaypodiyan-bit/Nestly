@@ -136,3 +136,65 @@ class GroupOrderApprovalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision: ParticipantApprovalDecision
+
+
+class AggregatedDemandItem(BaseModel):
+    """Normalized demand aggregate for a product and delivery date."""
+
+    product: str
+    normalized_unit: str
+    total_quantity: float
+    requested_for: date
+    request_count: int
+    resident_ids: list[str]
+    request_ids: list[str]
+
+
+class DemandAggregationResponse(BaseModel):
+    """Aggregated grocery demand plus any unit mismatch warnings."""
+
+    items: list[AggregatedDemandItem]
+    unit_mismatches: list[str] = []
+
+
+class VendorComparisonOption(BaseModel):
+    """Comparable vendor option for a product."""
+
+    vendor_id: str
+    vendor_name: str
+    location_area: str
+    product: str
+    unit: str
+    unit_price: float
+    available: bool
+    quote_time: datetime
+    source_type: str
+
+
+class GroupOrderProposeRequest(BaseModel):
+    """Admin request to generate a group procurement proposal."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    vendor_id: UUID
+    product: str = Field(..., min_length=2, max_length=120)
+    requested_for: date | None = None
+    expires_in_hours: int = Field(default=48, ge=1, le=168)
+
+
+class GroupOrderStatusUpdate(BaseModel):
+    """Admin update for delivery progression after approvals."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    order_status: str = Field(
+        ..., pattern="^(placed|confirmed|dispatched|delivered|cancelled)$"
+    )
+
+
+class GroupOrderPriceUpdate(BaseModel):
+    """Admin update to quote price/quantity (invalidates stale participant approvals)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    total_estimate: float = Field(..., gt=0)

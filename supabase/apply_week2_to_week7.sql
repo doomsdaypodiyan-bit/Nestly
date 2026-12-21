@@ -1,0 +1,594 @@
+-- Nestly Week 2 Schema Migration
+-- Adds core tables for Maintenance Work Orders, Visitors & Security,
+-- Grocery & Group Procurement, and Facility Booking with overlap prevention.
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+-- 1. Maintenance: Work Orders
+CREATE TABLE IF NOT EXISTS public.work_orders (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    complaint_id UUID NOT NULL REFERENCES public.complaints(id) ON DELETE CASCADE,
+    technician_id UUID NOT NULL REFERENCES public.technicians(id) ON DELETE RESTRICT,
+    assigned_by UUID NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+    status TEXT NOT NULL DEFAULT 'assigned'
+        CHECK (status IN ('assigned', 'in_progress', 'resolved', 'closed', 'cancelled')),
+    assigned_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    resolved_at TIMESTAMPTZ,
+    resolution_note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_work_orders_complaint_id ON public.work_orders(complaint_id);
+CREATE INDEX IF NOT EXISTS idx_work_orders_technician_id ON public.work_orders(technician_id);
+CREATE INDEX IF NOT EXISTS idx_work_orders_status ON public.work_orders(status);
+
+-- Prevent multiple active work orders for the same complaint
+CREATE UNIQUE INDEX IF NOT EXISTS uq_work_orders_active_complaint
+    ON public.work_orders(complaint_id)
+    WHERE status IN ('assigned', 'in_progress');
+
+DROP TRIGGER IF EXISTS trg_work_orders_updated_at ON public.work_orders;
+CREATE TRIGGER trg_work_orders_updated_at
+    BEFORE UPDATE ON public.work_orders
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
+
+-- 2. Visitor & Security
+CREATE TABLE IF NOT EXISTS public.visitors (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    host_apartment_id UUID NOT NULL REFERENCES public.apartments(id) ON DELETE CASCADE,
+    visitor_name TEXT NOT NULL CHECK (char_length(trim(visitor_name)) >= 2),
+    purpose TEXT NOT NULL CHECK (char_length(trim(purpose)) >= 3),
+    expected_at TIMESTAMPTZ NOT NULL,
+    expiry_at TIMESTAMPTZ NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN (
+            'pending',
+            'approved',
+            'rejected',
+            'expired',
+            'cancelled',
+            'checked_in',
+            'checked_out'
+        )),
+    created_by UUID NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    CONSTRAINT chk_visitors_window CHECK (expiry_at > expected_at)
+);
+
+CREATE INDEX IF NOT EXISTS idx_visitors_host_apartment_id ON public.visitors(host_apartment_id);
+CREATE INDEX IF NOT EXISTS idx_visitors_status ON public.visitors(status);
+CREATE INDEX IF NOT EXISTS idx_visitors_expected_at ON public.visitors(expected_at DESC);
+
+DROP TRIGGER IF EXISTS trg_visitors_updated_at ON public.visitors;
+CREATE TRIGGER trg_visitors_updated_at
+    BEFORE UPDATE ON public.visitors
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
+
+CREATE TABLE IF NOT EXISTS public.visitor_approvals (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    visitor_id UUID NOT NULL REFERENCES public.visitors(id) ON DELETE CASCADE,
+    resident_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+    decision TEXT NOT NULL CHECK (decision IN ('approved', 'rejected')),
+    note TEXT,
+    decided_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_visitor_approvals_visitor_id ON public.visitor_approvals(visitor_id);
+
+CREATE TABLE IF NOT EXISTS public.visitor_entry_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    visitor_id UUID NOT NULL REFERENCES public.visitors(id) ON DELETE CASCADE,
+    guard_profile_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+    event_type TEXT NOT NULL CHECK (event_type IN ('entry', 'exit')),
+    event_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_visitor_entry_logs_visitor_id ON public.visitor_entry_logs(visitor_id);
+
+-- 3. Grocery & Group Procurement
+CREATE TABLE IF NOT EXISTS public.grocery_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    resident_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    apartment_id UUID NOT NULL REFERENCES public.apartments(id) ON DELETE RESTRICT,
+    product TEXT NOT NULL CHECK (char_length(trim(product)) >= 2),
+    quantity NUMERIC(10, 2) NOT NULL CHECK (quantity > 0),
+    unit TEXT NOT NULL CHECK (char_length(trim(unit)) >= 1),
+    requested_for DATE NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'aggregated', 'ordered', 'cancelled')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_grocery_requests_resident_id ON public.grocery_requests(resident_id);
+CREATE INDEX IF NOT EXISTS idx_grocery_requests_status ON public.grocery_requests(status);
+
+DROP TRIGGER IF EXISTS trg_grocery_requests_updated_at ON public.grocery_requests;
+CREATE TRIGGER trg_grocery_requests_updated_at
+    BEFORE UPDATE ON public.grocery_requests
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
+
+CREATE TABLE IF NOT EXISTS public.vendors (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL UNIQUE,
+    location_area TEXT NOT NULL,
+    contact TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'curated_demo',
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE TABLE IF NOT EXISTS public.vendor_quotes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    vendor_id UUID NOT NULL REFERENCES public.vendors(id) ON DELETE CASCADE,
+    product TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    price NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
+    availability BOOLEAN NOT NULL DEFAULT TRUE,
+    quote_time TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    source_type TEXT NOT NULL DEFAULT 'demo' CHECK (source_type IN ('real', 'demo'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_vendor_quotes_vendor_id ON public.vendor_quotes(vendor_id);
+
+CREATE TABLE IF NOT EXISTS public.group_orders (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    proposal_status TEXT NOT NULL DEFAULT 'open_for_approval'
+        CHECK (proposal_status IN ('draft', 'open_for_approval', 'approved', 'cancelled')),
+    vendor_id UUID NOT NULL REFERENCES public.vendors(id) ON DELETE RESTRICT,
+    total_estimate NUMERIC(10, 2) NOT NULL CHECK (total_estimate >= 0),
+    approval_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (approval_status IN ('pending', 'approved', 'rejected', 'expired')),
+    order_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (order_status IN ('pending', 'placed', 'confirmed', 'dispatched', 'delivered', 'cancelled')),
+    source_type TEXT NOT NULL DEFAULT 'demo' CHECK (source_type IN ('real', 'demo')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+DROP TRIGGER IF EXISTS trg_group_orders_updated_at ON public.group_orders;
+CREATE TRIGGER trg_group_orders_updated_at
+    BEFORE UPDATE ON public.group_orders
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
+
+CREATE TABLE IF NOT EXISTS public.group_order_items (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    group_order_id UUID NOT NULL REFERENCES public.group_orders(id) ON DELETE CASCADE,
+    product TEXT NOT NULL,
+    quantity NUMERIC(10, 2) NOT NULL CHECK (quantity > 0),
+    unit TEXT NOT NULL,
+    unit_price NUMERIC(10, 2) NOT NULL CHECK (unit_price >= 0),
+    line_total NUMERIC(10, 2) NOT NULL CHECK (line_total >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_order_items_order_id ON public.group_order_items(group_order_id);
+
+CREATE TABLE IF NOT EXISTS public.order_participants (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    group_order_id UUID NOT NULL REFERENCES public.group_orders(id) ON DELETE CASCADE,
+    resident_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    quantity_share TEXT NOT NULL,
+    amount_share NUMERIC(10, 2) NOT NULL CHECK (amount_share >= 0),
+    approval_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (approval_status IN ('pending', 'approved', 'rejected')),
+    approved_at TIMESTAMPTZ,
+    CONSTRAINT uq_order_participant UNIQUE (group_order_id, resident_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_participants_resident_id ON public.order_participants(resident_id);
+
+-- 4. Facilities & Bookings
+CREATE TABLE IF NOT EXISTS public.facilities (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    capacity INT NOT NULL CHECK (capacity > 0),
+    opening_hours JSONB NOT NULL DEFAULT '{"open": "06:00", "close": "22:00"}'::jsonb,
+    booking_duration_minutes INT NOT NULL DEFAULT 60 CHECK (booking_duration_minutes > 0),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE TABLE IF NOT EXISTS public.bookings (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    facility_id UUID NOT NULL REFERENCES public.facilities(id) ON DELETE RESTRICT,
+    resident_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    start_at TIMESTAMPTZ NOT NULL,
+    end_at TIMESTAMPTZ NOT NULL,
+    purpose TEXT,
+    status TEXT NOT NULL DEFAULT 'confirmed'
+        CHECK (status IN ('confirmed', 'cancelled')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    CONSTRAINT chk_booking_time_order CHECK (end_at > start_at),
+    CONSTRAINT excl_bookings_no_overlap EXCLUDE USING gist (
+        facility_id WITH =,
+        tstzrange(start_at, end_at, '[)') WITH &&
+    ) WHERE (status = 'confirmed')
+);
+
+CREATE INDEX IF NOT EXISTS idx_bookings_facility_time ON public.bookings(facility_id, start_at);
+CREATE INDEX IF NOT EXISTS idx_bookings_resident_id ON public.bookings(resident_id);
+
+DROP TRIGGER IF EXISTS trg_bookings_updated_at ON public.bookings;
+CREATE TRIGGER trg_bookings_updated_at
+    BEFORE UPDATE ON public.bookings
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
+-- Nestly Week 2 Row-Level Security (RLS) Policies
+-- Enforces role-scoped access across Work Orders, Visitors, Grocery/Procurement, and Facility Bookings.
+
+ALTER TABLE public.work_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.visitors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.visitor_approvals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.visitor_entry_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.grocery_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vendors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vendor_quotes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.group_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.group_order_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.order_participants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.facilities ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bookings ENABLE ROW LEVEL SECURITY;
+
+-- Helper: returns technician row ID for the authenticated user (if any)
+CREATE OR REPLACE FUNCTION public.current_technician_id()
+RETURNS UUID
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT id FROM public.technicians WHERE profile_id = auth.uid() LIMIT 1;
+$$;
+
+-- 1. Work Orders
+DROP POLICY IF EXISTS "work_orders_select_role_scoped" ON public.work_orders;
+CREATE POLICY "work_orders_select_role_scoped"
+    ON public.work_orders FOR SELECT
+    TO authenticated
+    USING (
+        public.current_user_role() = 'admin'
+        OR technician_id = public.current_technician_id()
+        OR EXISTS (
+            SELECT 1 FROM public.complaints c
+            WHERE c.id = work_orders.complaint_id AND c.resident_id = auth.uid()
+        )
+    );
+
+DROP POLICY IF EXISTS "work_orders_admin_insert" ON public.work_orders;
+CREATE POLICY "work_orders_admin_insert"
+    ON public.work_orders FOR INSERT
+    TO authenticated
+    WITH CHECK (public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "work_orders_admin_or_assigned_tech_update" ON public.work_orders;
+CREATE POLICY "work_orders_admin_or_assigned_tech_update"
+    ON public.work_orders FOR UPDATE
+    TO authenticated
+    USING (
+        public.current_user_role() = 'admin'
+        OR technician_id = public.current_technician_id()
+    )
+    WITH CHECK (
+        public.current_user_role() = 'admin'
+        OR technician_id = public.current_technician_id()
+    );
+
+-- 2. Visitors, Approvals, Entry Logs
+DROP POLICY IF EXISTS "visitors_select_role_scoped" ON public.visitors;
+CREATE POLICY "visitors_select_role_scoped"
+    ON public.visitors FOR SELECT
+    TO authenticated
+    USING (
+        public.current_user_role() IN ('admin', 'security')
+        OR public.is_active_resident_of(host_apartment_id)
+    );
+
+DROP POLICY IF EXISTS "visitors_insert_security_or_resident" ON public.visitors;
+CREATE POLICY "visitors_insert_security_or_resident"
+    ON public.visitors FOR INSERT
+    TO authenticated
+    WITH CHECK (
+        created_by = auth.uid()
+        AND (
+            public.current_user_role() IN ('admin', 'security')
+            OR (
+                public.current_user_role() = 'resident'
+                AND public.is_active_resident_of(host_apartment_id)
+            )
+        )
+    );
+
+DROP POLICY IF EXISTS "visitors_update_staff_or_host" ON public.visitors;
+CREATE POLICY "visitors_update_staff_or_host"
+    ON public.visitors FOR UPDATE
+    TO authenticated
+    USING (
+        public.current_user_role() IN ('admin', 'security')
+        OR public.is_active_resident_of(host_apartment_id)
+    );
+
+DROP POLICY IF EXISTS "visitor_approvals_select_scoped" ON public.visitor_approvals;
+CREATE POLICY "visitor_approvals_select_scoped"
+    ON public.visitor_approvals FOR SELECT
+    TO authenticated
+    USING (
+        public.current_user_role() IN ('admin', 'security')
+        OR EXISTS (
+            SELECT 1 FROM public.visitors v
+            WHERE v.id = visitor_approvals.visitor_id
+              AND public.is_active_resident_of(v.host_apartment_id)
+        )
+    );
+
+DROP POLICY IF EXISTS "visitor_approvals_insert_host_resident" ON public.visitor_approvals;
+CREATE POLICY "visitor_approvals_insert_host_resident"
+    ON public.visitor_approvals FOR INSERT
+    TO authenticated
+    WITH CHECK (
+        resident_id = auth.uid()
+        AND public.current_user_role() = 'resident'
+        AND EXISTS (
+            SELECT 1 FROM public.visitors v
+            WHERE v.id = visitor_approvals.visitor_id
+              AND public.is_active_resident_of(v.host_apartment_id)
+        )
+    );
+
+DROP POLICY IF EXISTS "visitor_entry_logs_select_staff_or_host" ON public.visitor_entry_logs;
+CREATE POLICY "visitor_entry_logs_select_staff_or_host"
+    ON public.visitor_entry_logs FOR SELECT
+    TO authenticated
+    USING (
+        public.current_user_role() IN ('admin', 'security')
+        OR EXISTS (
+            SELECT 1 FROM public.visitors v
+            WHERE v.id = visitor_entry_logs.visitor_id
+              AND public.is_active_resident_of(v.host_apartment_id)
+        )
+    );
+
+DROP POLICY IF EXISTS "visitor_entry_logs_insert_security_only" ON public.visitor_entry_logs;
+CREATE POLICY "visitor_entry_logs_insert_security_only"
+    ON public.visitor_entry_logs FOR INSERT
+    TO authenticated
+    WITH CHECK (
+        guard_profile_id = auth.uid()
+        AND public.current_user_role() = 'security'
+    );
+
+-- 3. Grocery & Group Procurement
+DROP POLICY IF EXISTS "grocery_requests_select_own_or_admin" ON public.grocery_requests;
+CREATE POLICY "grocery_requests_select_own_or_admin"
+    ON public.grocery_requests FOR SELECT
+    TO authenticated
+    USING (resident_id = auth.uid() OR public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "grocery_requests_insert_resident" ON public.grocery_requests;
+CREATE POLICY "grocery_requests_insert_resident"
+    ON public.grocery_requests FOR INSERT
+    TO authenticated
+    WITH CHECK (
+        resident_id = auth.uid()
+        AND public.current_user_role() = 'resident'
+        AND public.is_active_resident_of(apartment_id)
+    );
+
+DROP POLICY IF EXISTS "vendors_select_authenticated" ON public.vendors;
+CREATE POLICY "vendors_select_authenticated"
+    ON public.vendors FOR SELECT
+    TO authenticated
+    USING (active = TRUE OR public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "vendor_quotes_select_authenticated" ON public.vendor_quotes;
+CREATE POLICY "vendor_quotes_select_authenticated"
+    ON public.vendor_quotes FOR SELECT
+    TO authenticated
+    USING (TRUE);
+
+DROP POLICY IF EXISTS "group_orders_select_participant_or_admin" ON public.group_orders;
+CREATE POLICY "group_orders_select_participant_or_admin"
+    ON public.group_orders FOR SELECT
+    TO authenticated
+    USING (
+        public.current_user_role() = 'admin'
+        OR EXISTS (
+            SELECT 1 FROM public.order_participants op
+            WHERE op.group_order_id = group_orders.id AND op.resident_id = auth.uid()
+        )
+    );
+
+DROP POLICY IF EXISTS "group_order_items_select_participant_or_admin" ON public.group_order_items;
+CREATE POLICY "group_order_items_select_participant_or_admin"
+    ON public.group_order_items FOR SELECT
+    TO authenticated
+    USING (
+        public.current_user_role() = 'admin'
+        OR EXISTS (
+            SELECT 1 FROM public.order_participants op
+            WHERE op.group_order_id = group_order_items.group_order_id
+              AND op.resident_id = auth.uid()
+        )
+    );
+
+DROP POLICY IF EXISTS "order_participants_select_own_or_admin" ON public.order_participants;
+CREATE POLICY "order_participants_select_own_or_admin"
+    ON public.order_participants FOR SELECT
+    TO authenticated
+    USING (resident_id = auth.uid() OR public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "order_participants_update_own_decision" ON public.order_participants;
+CREATE POLICY "order_participants_update_own_decision"
+    ON public.order_participants FOR UPDATE
+    TO authenticated
+    USING (resident_id = auth.uid() OR public.current_user_role() = 'admin')
+    WITH CHECK (resident_id = auth.uid() OR public.current_user_role() = 'admin');
+
+-- 4. Facilities & Bookings
+DROP POLICY IF EXISTS "facilities_select_authenticated" ON public.facilities;
+CREATE POLICY "facilities_select_authenticated"
+    ON public.facilities FOR SELECT
+    TO authenticated
+    USING (active = TRUE OR public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "bookings_select_authenticated" ON public.bookings;
+CREATE POLICY "bookings_select_authenticated"
+    ON public.bookings FOR SELECT
+    TO authenticated
+    USING (
+        resident_id = auth.uid()
+        OR public.current_user_role() = 'admin'
+        OR status = 'confirmed'
+    );
+
+DROP POLICY IF EXISTS "bookings_insert_resident" ON public.bookings;
+CREATE POLICY "bookings_insert_resident"
+    ON public.bookings FOR INSERT
+    TO authenticated
+    WITH CHECK (
+        resident_id = auth.uid()
+        AND public.current_user_role() = 'resident'
+    );
+
+DROP POLICY IF EXISTS "bookings_update_own_or_admin" ON public.bookings;
+CREATE POLICY "bookings_update_own_or_admin"
+    ON public.bookings FOR UPDATE
+    TO authenticated
+    USING (resident_id = auth.uid() OR public.current_user_role() = 'admin')
+    WITH CHECK (resident_id = auth.uid() OR public.current_user_role() = 'admin');
+-- Nestly Weeks 3-7 Platform Migration
+-- Adds AI suggestion metadata, procurement snapshot tracking, notifications,
+-- agent execution logs, audit logs, and idempotency records.
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- 1. Complaints: separate AI suggestions and resolution confirmation
+ALTER TABLE public.complaints
+    ADD COLUMN IF NOT EXISTS ai_suggested_category TEXT,
+    ADD COLUMN IF NOT EXISTS ai_confidence NUMERIC(4,3),
+    ADD COLUMN IF NOT EXISTS ai_reason TEXT,
+    ADD COLUMN IF NOT EXISTS resolution_confirmed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS resolution_confirmed_at TIMESTAMPTZ;
+
+-- 2. Group orders: price/quantity snapshot hash to detect stale approvals
+ALTER TABLE public.group_orders
+    ADD COLUMN IF NOT EXISTS price_snapshot_hash TEXT;
+
+-- 3. Bookings: reminder tracking
+ALTER TABLE public.bookings
+    ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMPTZ;
+
+-- 4. Notifications (in-app + clearly labeled development email sink)
+CREATE TABLE IF NOT EXISTS public.notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    recipient_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    channel TEXT NOT NULL DEFAULT 'in_app'
+        CHECK (channel IN ('in_app', 'email_sink')),
+    event_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    delivery_status TEXT NOT NULL DEFAULT 'sent'
+        CHECK (delivery_status IN ('sent', 'simulated_sink', 'failed')),
+    safe_error_details TEXT,
+    sent_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    read_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_recipient_sent
+    ON public.notifications(recipient_id, sent_at DESC);
+
+-- 5. Agent Execution Logs
+CREATE TABLE IF NOT EXISTS public.agent_execution_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    execution_id UUID NOT NULL,
+    actor_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    agent TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    status TEXT NOT NULL
+        CHECK (status IN ('running', 'completed', 'pending_approval', 'failed', 'blocked')),
+    input_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+    safe_result_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+    error_code TEXT,
+    idempotency_key TEXT,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    finished_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_exec_execution_id
+    ON public.agent_execution_logs(execution_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_agent_exec_actor_id
+    ON public.agent_execution_logs(actor_id, started_at DESC);
+
+-- 6. Audit Logs
+CREATE TABLE IF NOT EXISTS public.audit_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    actor_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp
+    ON public.audit_logs(timestamp DESC);
+
+-- 7. Idempotency Records (prevents duplicate write tool executions)
+CREATE TABLE IF NOT EXISTS public.idempotency_records (
+    idempotency_key TEXT PRIMARY KEY,
+    actor_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    tool_name TEXT NOT NULL,
+    result_json JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+-- Nestly Weeks 3-7 Row-Level Security Policies
+
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_execution_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.idempotency_records ENABLE ROW LEVEL SECURITY;
+
+-- Notifications: users read/mark-read own notifications; admin reads all
+DROP POLICY IF EXISTS "notifications_select_own_or_admin" ON public.notifications;
+CREATE POLICY "notifications_select_own_or_admin"
+    ON public.notifications FOR SELECT
+    TO authenticated
+    USING (recipient_id = auth.uid() OR public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "notifications_update_own_read" ON public.notifications;
+CREATE POLICY "notifications_update_own_read"
+    ON public.notifications FOR UPDATE
+    TO authenticated
+    USING (recipient_id = auth.uid() OR public.current_user_role() = 'admin')
+    WITH CHECK (recipient_id = auth.uid() OR public.current_user_role() = 'admin');
+
+-- Agent execution logs: actor reads own traces; admin reads all
+DROP POLICY IF EXISTS "agent_logs_select_own_or_admin" ON public.agent_execution_logs;
+CREATE POLICY "agent_logs_select_own_or_admin"
+    ON public.agent_execution_logs FOR SELECT
+    TO authenticated
+    USING (actor_id = auth.uid() OR public.current_user_role() = 'admin');
+
+-- Audit logs: admin only
+DROP POLICY IF EXISTS "audit_logs_select_admin_only" ON public.audit_logs;
+CREATE POLICY "audit_logs_select_admin_only"
+    ON public.audit_logs FOR SELECT
+    TO authenticated
+    USING (public.current_user_role() = 'admin');
+
+-- Idempotency records: actor reads own
+DROP POLICY IF EXISTS "idempotency_select_own" ON public.idempotency_records;
+CREATE POLICY "idempotency_select_own"
+    ON public.idempotency_records FOR SELECT
+    TO authenticated
+    USING (actor_id = auth.uid() OR public.current_user_role() = 'admin');

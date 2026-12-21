@@ -5,17 +5,20 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
 from app.api.deps import get_current_user, get_identity, get_repository
+from app.core.config import Settings, get_settings
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse
 from app.schemas.common import ErrorResponse
 from app.schemas.complaint import (
     ComplaintCategory,
+    ComplaintClassificationResponse,
     ComplaintCreate,
     ComplaintListResponse,
     ComplaintResponse,
     ComplaintStatus,
     ComplaintUpdate,
+    ConfirmResolutionRequest,
 )
 from app.services import complaint_service
 
@@ -122,6 +125,62 @@ def update_complaint(
         actor=current_user,
         complaint_id=str(complaint_id),
         payload=payload,
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.post(
+    "/{complaint_id}/classify",
+    response_model=ComplaintClassificationResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+    },
+    summary="Generate advisory AI classification & urgency suggestion",
+)
+def classify_complaint(
+    complaint_id: UUID,
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> ComplaintClassificationResponse:
+    """Suggest category & priority without modifying operational complaint status."""
+    return complaint_service.classify_complaint_advisory(
+        actor=current_user,
+        complaint_id=str(complaint_id),
+        settings=settings,
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.post(
+    "/{complaint_id}/confirm-resolution",
+    response_model=ComplaintResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    },
+    summary="Confirm complaint resolution and close ticket",
+)
+def confirm_complaint_resolution(
+    complaint_id: UUID,
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+    payload: ConfirmResolutionRequest | None = None,
+) -> ComplaintResponse:
+    """Allow owning resident or admin to confirm resolution on a resolved complaint."""
+    note = payload.note if payload else None
+    return complaint_service.confirm_complaint_resolution(
+        actor=current_user,
+        complaint_id=str(complaint_id),
+        note=note,
         repo=repo,
         access_token=identity.access_token,
     )

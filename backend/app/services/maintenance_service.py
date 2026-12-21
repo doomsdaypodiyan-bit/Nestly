@@ -6,6 +6,8 @@ from app.core.security import ApiError
 from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse, UserRole
 from app.schemas.complaint import (
+    ComplaintCategory,
+    EligibleTechnicianResponse,
     TechnicianResponse,
     WorkOrderCreate,
     WorkOrderListResponse,
@@ -14,6 +16,7 @@ from app.schemas.complaint import (
     WorkOrderStatusUpdate,
 )
 from app.services.common import require_roles
+from app.services.notification_service import send_safe_notification
 
 ALLOWED_TRANSITIONS: dict[WorkOrderStatus, set[WorkOrderStatus]] = {
     WorkOrderStatus.ASSIGNED: {WorkOrderStatus.IN_PROGRESS, WorkOrderStatus.CANCELLED},
@@ -36,6 +39,43 @@ def list_technicians(
         "Only admins and technicians can view the technician roster.",
     )
     return repo.list_technicians(access_token)
+
+
+def get_eligible_technicians(
+    actor: CurrentUserResponse,
+    category: ComplaintCategory | None,
+    repo: DataRepository,
+    access_token: str | None = None,
+) -> list[EligibleTechnicianResponse]:
+    """Rank available technicians by skill match and lowest active workload."""
+    require_roles(
+        actor,
+        {UserRole.ADMIN, UserRole.TECHNICIAN},
+        "Only admins and technicians can query eligible technicians.",
+    )
+    techs = repo.list_technicians(access_token)
+    all_orders, _ = repo.list_work_orders(
+        technician_id=None, work_status=None, limit=100, offset=0, access_token=access_token
+    )
+    active_counts: dict[str, int] = {}
+    for wo in all_orders:
+        if wo.status in (WorkOrderStatus.ASSIGNED, WorkOrderStatus.IN_PROGRESS):
+            active_counts[wo.technician_id] = active_counts.get(wo.technician_id, 0) + 1
+
+    eligible: list[EligibleTechnicianResponse] = []
+    for tech in techs:
+        if not tech.active or tech.availability_status != "available":
+            continue
+        skill_match = bool(category and category.value in [s.lower() for s in tech.skills])
+        eligible.append(
+            EligibleTechnicianResponse(
+                technician=tech,
+                skill_match=skill_match,
+                active_workload=active_counts.get(tech.id, 0),
+            )
+        )
+    eligible.sort(key=lambda item: (not item.skill_match, item.active_workload))
+    return eligible
 
 
 def assign_work_order(
@@ -64,12 +104,37 @@ def assign_work_order(
             detail="Active technician not found.",
             error_code="TECHNICIAN_NOT_FOUND",
         )
-    return repo.create_work_order(
+    wo = repo.create_work_order(
         complaint_id=str(payload.complaint_id),
         technician_id=str(payload.technician_id),
         assigned_by=actor.id,
         access_token=access_token,
     )
+    repo.record_audit_log(
+        actor_id=actor.id,
+        action="work_order_assigned",
+        entity_type="work_order",
+        entity_id=wo.id,
+        metadata={"complaint_id": wo.complaint_id, "technician_id": wo.technician_id},
+        access_token=access_token,
+    )
+    send_safe_notification(
+        repo=repo,
+        recipient_id=complaint.resident_id,
+        event_type="work_order_assigned",
+        title="Technician assigned to your complaint",
+        body=f"{tech.display_name} has been assigned to your {complaint.category.value} complaint.",
+        access_token=access_token,
+    )
+    send_safe_notification(
+        repo=repo,
+        recipient_id=tech.profile_id,
+        event_type="work_order_assigned",
+        title="New maintenance work order assigned",
+        body=f"Assigned {complaint.category.value} issue at {complaint.apartment_label or 'unit'}.",
+        access_token=access_token,
+    )
+    return wo
 
 
 def list_work_orders(
@@ -147,4 +212,23 @@ def update_work_order_status(
         resolution_note=payload.resolution_note,
         access_token=access_token,
     )
+    repo.record_audit_log(
+        actor_id=actor.id,
+        action="work_order_status_updated",
+        entity_type="work_order",
+        entity_id=work_order_id,
+        metadata={"status": payload.status.value},
+        access_token=access_token,
+    )
+    if payload.status == WorkOrderStatus.RESOLVED:
+        complaint = repo.get_complaint_by_id(existing.complaint_id, access_token)
+        if complaint:
+            send_safe_notification(
+                repo=repo,
+                recipient_id=complaint.resident_id,
+                event_type="work_order_resolved",
+                title="Complaint resolved — please confirm",
+                body=f"Your {complaint.category.value} work order is marked resolved. Please confirm closure.",
+                access_token=access_token,
+            )
     return updated or existing

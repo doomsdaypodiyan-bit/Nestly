@@ -1,8 +1,10 @@
-import { Building2, LogOut, ShieldCheck } from 'lucide-react'
+import { Bell, Building2, LogOut, ShieldCheck } from 'lucide-react'
 import type { CurrentUser, UserRole } from '../types/nestly'
 
 interface NavbarProps {
   user: CurrentUser | null
+  unreadCount?: number
+  onOpenNotifications?: () => void
   onSignOut: () => void
   signingOut: boolean
 }
@@ -14,7 +16,13 @@ const ROLE_BADGE_STYLES: Record<UserRole, string> = {
   technician: 'bg-sky-50 text-sky-700 border-sky-200',
 }
 
-export function Navbar({ user, onSignOut, signingOut }: NavbarProps) {
+export function Navbar({
+  user,
+  unreadCount = 0,
+  onOpenNotifications,
+  onSignOut,
+  signingOut,
+}: NavbarProps) {
   return (
     <header className="border-b border-slate-200 bg-white">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
@@ -34,6 +42,21 @@ export function Navbar({ user, onSignOut, signingOut }: NavbarProps) {
               <p className="text-sm font-medium text-slate-900">{user.display_name}</p>
               <p className="text-xs text-slate-500">{user.email ?? 'Authenticated session'}</p>
             </div>
+            {onOpenNotifications && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                className="relative inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                title="View notifications"
+              >
+                <Bell className="h-3.5 w-3.5" />
+                {unreadCount > 0 && (
+                  <span className="rounded-full bg-indigo-600 px-1.5 py-0.2 text-[10px] font-semibold text-white">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+            )}
             <span
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize ${ROLE_BADGE_STYLES[user.role]}`}
             >

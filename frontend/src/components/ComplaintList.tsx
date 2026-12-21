@@ -1,7 +1,10 @@
-import { Clock, RefreshCw, Wrench } from 'lucide-react'
+import { useState } from 'react'
+import { CheckCircle2, Clock, RefreshCw, Sparkles, Wrench } from 'lucide-react'
+import { ApiClientError, classifyComplaint, confirmComplaintResolution } from '../lib/api'
 import type { Complaint, ComplaintPriority, ComplaintStatus, UserRole } from '../types/nestly'
 
 interface ComplaintListProps {
+  accessToken: string
   role: UserRole
   complaints: Complaint[]
   loading: boolean
@@ -27,12 +30,53 @@ const PRIORITY_STYLES: Record<ComplaintPriority, string> = {
 }
 
 export function ComplaintList({
+  accessToken,
   role,
   complaints,
   loading,
   error,
   onRefresh,
 }: ComplaintListProps) {
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+
+  async function handleClassify(complaintId: string) {
+    setBusyId(complaintId)
+    setActionMsg(null)
+    try {
+      const res = await classifyComplaint(accessToken, complaintId)
+      setActionMsg({
+        type: 'ok',
+        text: `AI advisory (${res.source}): ${res.suggested_category} / ${res.suggested_priority} (${Math.round(res.confidence * 100)}%)${res.requires_human_review ? ' — human review recommended' : ''}.`,
+      })
+      onRefresh()
+    } catch (err) {
+      setActionMsg({
+        type: 'err',
+        text: err instanceof ApiClientError ? err.message : 'Classification failed.',
+      })
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleConfirmResolution(complaintId: string) {
+    setBusyId(complaintId)
+    setActionMsg(null)
+    try {
+      await confirmComplaintResolution(accessToken, complaintId, 'Confirmed via Nestly UI')
+      setActionMsg({ type: 'ok', text: 'Complaint resolution confirmed and closed.' })
+      onRefresh()
+    } catch (err) {
+      setActionMsg({
+        type: 'err',
+        text: err instanceof ApiClientError ? err.message : 'Confirmation failed.',
+      })
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="flex items-center justify-between gap-4">
@@ -61,6 +105,18 @@ export function ComplaintList({
       {error && (
         <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
           {error}
+        </div>
+      )}
+
+      {actionMsg && (
+        <div
+          className={`mt-4 rounded-lg border p-3 text-xs ${
+            actionMsg.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-700'
+          }`}
+        >
+          {actionMsg.text}
         </div>
       )}
 
@@ -112,12 +168,44 @@ export function ComplaintList({
 
               <p className="mt-2.5 text-sm text-slate-800">{item.description}</p>
 
+              {(item.ai_suggested_category || item.ai_suggested_priority) && (
+                <div className="mt-2.5 rounded-lg border border-indigo-100 bg-indigo-50/60 px-3 py-2 text-xs text-indigo-900">
+                  <span className="font-semibold">AI Advisory:</span>{' '}
+                  {item.ai_suggested_category ?? item.category} ·{' '}
+                  {item.ai_suggested_priority ?? item.priority}
+                  {item.ai_confidence !== null && ` (${Math.round(item.ai_confidence * 100)}%)`}
+                  {item.ai_reason ? ` — ${item.ai_reason}` : ''}
+                </div>
+              )}
+
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                 <span className="inline-flex items-center gap-1">
                   <Clock className="h-3.5 w-3.5" />
                   {new Date(item.created_at).toLocaleString()}
                 </span>
-                <span className="font-mono text-[11px]">ID: {item.id.slice(0, 8)}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyId === item.id}
+                    onClick={() => void handleClassify(item.id)}
+                    className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    AI Suggest
+                  </button>
+                  {item.status === 'resolved' && (
+                    <button
+                      type="button"
+                      disabled={busyId === item.id}
+                      onClick={() => void handleConfirmResolution(item.id)}
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3 w-3" />
+                      Confirm Resolution
+                    </button>
+                  )}
+                  <span className="font-mono text-[11px]">ID: {item.id.slice(0, 8)}</span>
+                </div>
               </div>
             </li>
           ))}

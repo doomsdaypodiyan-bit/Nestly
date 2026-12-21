@@ -1,19 +1,24 @@
-"""Complaint business rules and authorization checks."""
+"""Complaint business rules, AI classification suggestions, and resolution confirmation."""
 
+import json
 from fastapi import status
 
+from app.core.config import Settings
 from app.core.security import ApiError
 from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse, UserRole
 from app.schemas.complaint import (
     ComplaintCategory,
+    ComplaintClassificationResponse,
     ComplaintCreate,
     ComplaintListResponse,
+    ComplaintPriority,
     ComplaintResponse,
     ComplaintStatus,
     ComplaintUpdate,
 )
 from app.services.common import require_roles, resolve_resident_apartment
+from app.services.notification_service import send_safe_notification
 
 
 def submit_complaint(
@@ -126,3 +131,139 @@ def update_complaint_admin(
         access_token=access_token,
     )
     return updated or existing
+
+
+def _heuristic_classify(description: str, fallback_category: ComplaintCategory) -> tuple[ComplaintCategory, ComplaintPriority, float, str]:
+    text = description.lower()
+    cat = fallback_category
+    if any(w in text for w in ("pipe", "leak", "water", "sink", "drain", "faucet", "toilet")):
+        cat = ComplaintCategory.PLUMBING
+    elif any(w in text for w in ("light", "power", "wire", "socket", "breaker", "spark", "electric")):
+        cat = ComplaintCategory.ELECTRICAL
+    elif any(w in text for w in ("ac", "air", "heat", "hvac", "cooling", "vent", "thermostat")):
+        cat = ComplaintCategory.HVAC
+    elif any(w in text for w in ("lift", "elevator")):
+        cat = ComplaintCategory.ELEVATOR
+    elif any(w in text for w in ("gate", "camera", "intercom", "lock", "guard")):
+        cat = ComplaintCategory.SECURITY
+    elif any(w in text for w in ("trash", "clean", "dirty", "odor", "garbage", "spill")):
+        cat = ComplaintCategory.CLEANING
+
+    if any(w in text for w in ("fire", "spark", "smoke", "flood", "gas", "stuck in elevator", "emergency", "shock")):
+        return cat, ComplaintPriority.URGENT, 0.88, "Safety-critical keywords detected; flagged for immediate human review."
+    if any(w in text for w in ("broken", "leaking", "continuously", "not working", "no power", "no water")):
+        return cat, ComplaintPriority.HIGH, 0.82, "Active service disruption indicated in complaint text."
+    if any(w in text for w in ("slow", "minor", "flicker", "noise", "squeak")):
+        return cat, ComplaintPriority.MEDIUM, 0.76, "Standard maintenance issue without immediate safety indicators."
+    return cat, ComplaintPriority.LOW, 0.68, "General maintenance request; human review recommended."
+
+
+def classify_complaint_advisory(
+    actor: CurrentUserResponse,
+    complaint_id: str,
+    settings: Settings,
+    repo: DataRepository,
+    access_token: str | None = None,
+) -> ComplaintClassificationResponse:
+    """Suggest category & urgency (advisory only; never sets operational status)."""
+    complaint = get_permitted_complaint(actor, complaint_id, repo, access_token)
+
+    cat, prio, conf, reason = _heuristic_classify(complaint.description, complaint.category)
+    source = "deterministic_fallback"
+
+    api_key = settings.gemini_api_key.strip()
+    if api_key and "your-" not in api_key:
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=api_key)
+            prompt = (
+                "Classify this residential maintenance complaint into JSON with keys "
+                "'category' (one of plumbing, electrical, hvac, cleaning, security, elevator, common_area, other), "
+                "'priority' (one of low, medium, high, urgent), 'confidence' (0..1 float), and 'reason' (short string). "
+                f"Complaint text: {complaint.description}"
+            )
+            resp = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                ),
+            )
+            parsed = json.loads(resp.text or "{}")
+            cat = ComplaintCategory(parsed.get("category", cat.value))
+            prio = ComplaintPriority(parsed.get("priority", prio.value))
+            conf = max(0.0, min(1.0, float(parsed.get("confidence", conf))))
+            reason = str(parsed.get("reason") or reason)[:300]
+            source = "gemini"
+        except Exception:
+            source = "deterministic_fallback"
+
+    repo.save_complaint_ai_suggestion(
+        complaint_id=complaint_id,
+        suggested_category=cat,
+        suggested_priority=prio,
+        confidence=conf,
+        reason=reason,
+        access_token=access_token,
+    )
+    repo.record_audit_log(
+        actor_id=actor.id,
+        action="complaint_ai_classified",
+        entity_type="complaint",
+        entity_id=complaint_id,
+        metadata={"suggested_category": cat.value, "suggested_priority": prio.value, "source": source},
+        access_token=access_token,
+    )
+
+    return ComplaintClassificationResponse(
+        complaint_id=complaint_id,
+        suggested_category=cat,
+        suggested_priority=prio,
+        confidence=conf,
+        reason=reason,
+        requires_human_review=(prio == ComplaintPriority.URGENT or conf < 0.7),
+        source=source,
+    )
+
+
+def confirm_complaint_resolution(
+    actor: CurrentUserResponse,
+    complaint_id: str,
+    note: str | None,
+    repo: DataRepository,
+    access_token: str | None = None,
+) -> ComplaintResponse:
+    """Allow owning resident or admin to confirm resolution and close the complaint."""
+    require_roles(
+        actor,
+        {UserRole.RESIDENT, UserRole.ADMIN},
+        "Only the owning resident or an admin can confirm complaint resolution.",
+    )
+    complaint = get_permitted_complaint(actor, complaint_id, repo, access_token)
+    if complaint.status != ComplaintStatus.RESOLVED:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Complaint must be 'resolved' before confirmation (current: '{complaint.status.value}').",
+            error_code="INVALID_STATE_TRANSITION",
+        )
+    updated = repo.confirm_complaint_resolution(complaint_id, actor.id, access_token)
+    repo.record_audit_log(
+        actor_id=actor.id,
+        action="complaint_resolution_confirmed",
+        entity_type="complaint",
+        entity_id=complaint_id,
+        metadata={"note": note or ""},
+        access_token=access_token,
+    )
+    send_safe_notification(
+        repo=repo,
+        recipient_id=complaint.resident_id,
+        event_type="complaint_closed",
+        title="Complaint resolution confirmed",
+        body=f"Complaint {complaint_id[:8]} has been confirmed and closed.",
+        access_token=access_token,
+    )
+    return updated or complaint

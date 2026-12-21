@@ -146,3 +146,63 @@ def test_short_description_fails_validation(client: TestClient) -> None:
     )
     assert response.status_code == 422
     assert response.json()["error_code"] == "VALIDATION_ERROR"
+
+
+def test_ai_classification_is_advisory_and_resolution_confirmation_requires_resolved_state(
+    client: TestClient,
+) -> None:
+    created = client.post(
+        "/api/complaints",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={
+            "category": "other",
+            "description": "Electrical sparks and smoke coming from lobby breaker box emergency!",
+            "priority": "low",
+        },
+    ).json()
+
+    # Classify complaint: advisory fields saved, operational status stays 'submitted'
+    cls_resp = client.post(
+        f"/api/complaints/{created['id']}/classify",
+        headers={"Authorization": "Bearer token-admin"},
+    )
+    assert cls_resp.status_code == 200
+    cls_body = cls_resp.json()
+    assert cls_body["suggested_category"] == "electrical"
+    assert cls_body["suggested_priority"] == "urgent"
+    assert cls_body["requires_human_review"] is True
+
+    fetched = client.get(
+        f"/api/complaints/{created['id']}",
+        headers={"Authorization": "Bearer token-resident-1"},
+    ).json()
+    assert fetched["status"] == "submitted"
+    assert fetched["ai_suggested_category"] == "electrical"
+
+    # Cannot confirm resolution while still submitted
+    premature = client.post(
+        f"/api/complaints/{created['id']}/confirm-resolution",
+        headers={"Authorization": "Bearer token-resident-1"},
+    )
+    assert premature.status_code == 409
+
+    # Admin marks resolved, Resident 2 is blocked, Resident 1 confirms -> closed
+    client.patch(
+        f"/api/complaints/{created['id']}",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"status": "resolved"},
+    )
+    other_confirm = client.post(
+        f"/api/complaints/{created['id']}/confirm-resolution",
+        headers={"Authorization": "Bearer token-resident-2"},
+    )
+    assert other_confirm.status_code == 403
+
+    confirmed = client.post(
+        f"/api/complaints/{created['id']}/confirm-resolution",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={"note": "Verified power is stable now."},
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["status"] == "closed"
+    assert confirmed.json()["resolution_confirmed_by"] == RESIDENT_1_ID
