@@ -85,7 +85,12 @@ def create_app() -> FastAPI:
         _request: Request, exc: Exception
     ) -> JSONResponse:
         msg = str(exc)
-        if "PGRST205" in msg or "Could not find the table" in msg:
+        if (
+            "PGRST205" in msg
+            or "42703" in msg
+            or "Could not find the table" in msg
+            or "does not exist" in msg
+        ):
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={
