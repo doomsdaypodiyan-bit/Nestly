@@ -52,6 +52,7 @@ class ComplaintCreate(BaseModel):
     description: str = Field(..., min_length=10, max_length=2000)
     apartment_id: UUID | None = None
     priority: ComplaintPriority = ComplaintPriority.MEDIUM
+    image_urls: list[str] = Field(default_factory=list, max_length=3)
 
     @field_validator("description")
     @classmethod
@@ -60,6 +61,28 @@ class ComplaintCreate(BaseModel):
         cleaned = value.strip()
         if len(cleaned) < 10:
             raise ValueError("Description must contain at least 10 non-whitespace characters.")
+        return cleaned
+
+    @field_validator("image_urls")
+    @classmethod
+    def validate_image_urls(cls, values: list[str]) -> list[str]:
+        """Validate attachment strings are safe HTTP(S) or image data URIs."""
+        cleaned: list[str] = []
+        for raw in values:
+            val = raw.strip()
+            if not val:
+                continue
+            if not (
+                val.startswith("https://")
+                or val.startswith("http://")
+                or val.startswith("data:image/")
+            ):
+                raise ValueError(
+                    "Image attachments must be http(s) URLs or image data URIs."
+                )
+            if len(val) > 350000:
+                raise ValueError("Attached image payload is too large (max ~250 KB).")
+            cleaned.append(val)
         return cleaned
 
 
@@ -78,6 +101,7 @@ class ComplaintResponse(BaseModel):
     ai_confidence: float | None = None
     ai_reason: str | None = None
     status: ComplaintStatus
+    image_urls: list[str] = Field(default_factory=list)
     resolution_confirmed_by: str | None = None
     resolution_confirmed_at: datetime | None = None
     created_at: datetime

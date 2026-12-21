@@ -592,3 +592,133 @@ CREATE POLICY "idempotency_select_own"
     ON public.idempotency_records FOR SELECT
     TO authenticated
     USING (actor_id = auth.uid() OR public.current_user_role() = 'admin');
+
+-- =====================================================================
+-- Resident Management Portal Extensions (007 + 008)
+-- =====================================================================
+
+ALTER TABLE public.profiles
+    ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+
+ALTER TABLE public.apartments
+    ADD COLUMN IF NOT EXISTS floor_number INTEGER;
+
+UPDATE public.apartments
+SET floor_number = GREATEST(1, COALESCE(NULLIF(regexp_replace(unit_number, '[^0-9]', '', 'g'), '')::INTEGER / 100, 1))
+WHERE floor_number IS NULL;
+
+CREATE TABLE IF NOT EXISTS public.family_members (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    resident_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    apartment_id UUID REFERENCES public.apartments(id) ON DELETE SET NULL,
+    full_name TEXT NOT NULL CHECK (char_length(trim(full_name)) >= 2),
+    relationship TEXT NOT NULL
+        CHECK (relationship IN ('spouse', 'child', 'parent', 'sibling', 'other')),
+    age INTEGER CHECK (age IS NULL OR (age >= 0 AND age <= 120)),
+    phone TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_family_members_resident_id
+    ON public.family_members(resident_id);
+
+ALTER TABLE public.complaints
+    ADD COLUMN IF NOT EXISTS image_urls JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+CREATE TABLE IF NOT EXISTS public.community_notices (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    title TEXT NOT NULL CHECK (char_length(trim(title)) >= 3),
+    content TEXT NOT NULL CHECK (char_length(trim(content)) >= 5),
+    category TEXT NOT NULL DEFAULT 'general'
+        CHECK (category IN ('general', 'maintenance', 'security', 'billing', 'urgent')),
+    pinned BOOLEAN NOT NULL DEFAULT FALSE,
+    published_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_community_notices_created
+    ON public.community_notices(pinned DESC, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.community_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    title TEXT NOT NULL CHECK (char_length(trim(title)) >= 3),
+    description TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL,
+    event_date TIMESTAMPTZ NOT NULL,
+    organizer TEXT NOT NULL DEFAULT 'Community Management',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_community_events_date
+    ON public.community_events(event_date ASC);
+
+CREATE TABLE IF NOT EXISTS public.community_contacts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    role_title TEXT NOT NULL,
+    department TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    email TEXT,
+    availability TEXT NOT NULL DEFAULT '24/7',
+    is_emergency BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+ALTER TABLE public.family_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.community_notices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.community_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.community_contacts ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "family_members_select_own_or_admin" ON public.family_members;
+CREATE POLICY "family_members_select_own_or_admin"
+    ON public.family_members FOR SELECT
+    TO authenticated
+    USING (resident_id = auth.uid() OR public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "family_members_insert_own" ON public.family_members;
+CREATE POLICY "family_members_insert_own"
+    ON public.family_members FOR INSERT
+    TO authenticated
+    WITH CHECK (resident_id = auth.uid());
+
+DROP POLICY IF EXISTS "family_members_delete_own_or_admin" ON public.family_members;
+CREATE POLICY "family_members_delete_own_or_admin"
+    ON public.family_members FOR DELETE
+    TO authenticated
+    USING (resident_id = auth.uid() OR public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "community_notices_select_authenticated" ON public.community_notices;
+CREATE POLICY "community_notices_select_authenticated"
+    ON public.community_notices FOR SELECT
+    TO authenticated
+    USING (TRUE);
+
+DROP POLICY IF EXISTS "community_notices_insert_admin" ON public.community_notices;
+CREATE POLICY "community_notices_insert_admin"
+    ON public.community_notices FOR INSERT
+    TO authenticated
+    WITH CHECK (public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "community_events_select_authenticated" ON public.community_events;
+CREATE POLICY "community_events_select_authenticated"
+    ON public.community_events FOR SELECT
+    TO authenticated
+    USING (TRUE);
+
+DROP POLICY IF EXISTS "community_events_insert_admin" ON public.community_events;
+CREATE POLICY "community_events_insert_admin"
+    ON public.community_events FOR INSERT
+    TO authenticated
+    WITH CHECK (public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "community_contacts_select_authenticated" ON public.community_contacts;
+CREATE POLICY "community_contacts_select_authenticated"
+    ON public.community_contacts FOR SELECT
+    TO authenticated
+    USING (TRUE);
+
+DROP POLICY IF EXISTS "community_contacts_insert_admin" ON public.community_contacts;
+CREATE POLICY "community_contacts_insert_admin"
+    ON public.community_contacts FOR INSERT
+    TO authenticated
+    WITH CHECK (public.current_user_role() = 'admin');

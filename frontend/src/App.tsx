@@ -1,17 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  Activity,
   AlertCircle,
   Bell,
   Bot,
+  Building2,
   Calendar,
   DoorOpen,
-  Home,
+  LayoutDashboard,
+  LogOut,
+  Megaphone,
+  Menu,
   ShoppingBasket,
   User,
   Wrench,
+  X,
 } from 'lucide-react'
 import { AgentConciergePanel } from './components/AgentConciergePanel'
 import { AuthForm } from './components/AuthForm'
+import { CommunityInfoPanel } from './components/CommunityInfoPanel'
 import { ComplaintForm } from './components/ComplaintForm'
 import { ComplaintList } from './components/ComplaintList'
 import { FacilitiesPanel } from './components/FacilitiesPanel'
@@ -20,18 +27,24 @@ import { MaintenancePanel } from './components/MaintenancePanel'
 import { Navbar } from './components/Navbar'
 import { NotificationsPanel } from './components/NotificationsPanel'
 import { ProfilePanel } from './components/ProfilePanel'
+import { ResidentActivityPanel } from './components/ResidentActivityPanel'
+import { ResidentDashboardPanel } from './components/ResidentDashboardPanel'
 import { VisitorsPanel } from './components/VisitorsPanel'
 import {
   ApiClientError,
   fetchApartments,
   fetchAuditLogs,
   fetchBookings,
+  fetchCommunityInfo,
   fetchComplaints,
   fetchCurrentUser,
   fetchFacilities,
+  fetchFamilyMembers,
   fetchGroceryRequests,
   fetchGroupOrders,
   fetchNotifications,
+  fetchResidentActivity,
+  fetchResidentDashboard,
   fetchTechnicians,
   fetchVendors,
   fetchVisitors,
@@ -42,12 +55,16 @@ import type {
   ApartmentRecord,
   AuditLogEntry,
   Booking,
+  CommunityInfoResponse,
   Complaint,
   CurrentUser,
   Facility,
+  FamilyMember,
   GroceryRequest,
   GroupOrder,
   NotificationItem,
+  ResidentActivityItem,
+  ResidentDashboardSummary,
   Technician,
   UserRole,
   Vendor,
@@ -56,45 +73,60 @@ import type {
 } from './types/nestly'
 
 type TabKey =
-  | 'concierge'
+  | 'dashboard'
+  | 'profile'
+  | 'community'
   | 'complaints'
+  | 'activity'
   | 'visitors'
   | 'grocery'
   | 'facilities'
+  | 'concierge'
   | 'work_orders'
   | 'notifications'
-  | 'profile'
 
-const ROLE_TABS: Record<UserRole, { key: TabKey; label: string }[]> = {
+interface NavItem {
+  key: TabKey
+  label: string
+  icon: typeof LayoutDashboard
+}
+
+const ROLE_TABS: Record<UserRole, NavItem[]> = {
   resident: [
-    { key: 'concierge', label: 'AI Concierge' },
-    { key: 'complaints', label: 'Complaints' },
-    { key: 'visitors', label: 'Visitors' },
-    { key: 'grocery', label: 'Grocery & Orders' },
-    { key: 'facilities', label: 'Facilities' },
-    { key: 'notifications', label: 'Notifications' },
-    { key: 'profile', label: 'Profile' },
+    { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { key: 'profile', label: 'Resident Profile', icon: User },
+    { key: 'community', label: 'Community Info', icon: Megaphone },
+    { key: 'complaints', label: 'Maintenance', icon: Wrench },
+    { key: 'activity', label: 'Resident Activity', icon: Activity },
+    { key: 'visitors', label: 'Visitors', icon: DoorOpen },
+    { key: 'grocery', label: 'Grocery & Orders', icon: ShoppingBasket },
+    { key: 'facilities', label: 'Facilities', icon: Calendar },
+    { key: 'concierge', label: 'AI Concierge', icon: Bot },
+    { key: 'notifications', label: 'Notifications', icon: Bell },
   ],
   admin: [
-    { key: 'concierge', label: 'AI Concierge' },
-    { key: 'complaints', label: 'Complaints' },
-    { key: 'work_orders', label: 'Maintenance Dispatch' },
-    { key: 'visitors', label: 'Visitors' },
-    { key: 'grocery', label: 'Grocery & Orders' },
-    { key: 'facilities', label: 'Facilities' },
-    { key: 'notifications', label: 'Notifications & Audit' },
-    { key: 'profile', label: 'Profile' },
+    { key: 'concierge', label: 'AI Concierge', icon: Bot },
+    { key: 'complaints', label: 'Complaints', icon: Wrench },
+    { key: 'work_orders', label: 'Maintenance Dispatch', icon: Activity },
+    { key: 'community', label: 'Community Info', icon: Megaphone },
+    { key: 'visitors', label: 'Visitors', icon: DoorOpen },
+    { key: 'grocery', label: 'Grocery & Orders', icon: ShoppingBasket },
+    { key: 'facilities', label: 'Facilities', icon: Calendar },
+    { key: 'notifications', label: 'Notifications & Audit', icon: Bell },
+    { key: 'profile', label: 'Profile', icon: User },
   ],
   security: [
-    { key: 'visitors', label: 'Security Gate' },
-    { key: 'concierge', label: 'AI Concierge' },
-    { key: 'notifications', label: 'Notifications' },
-    { key: 'profile', label: 'Profile' },
+    { key: 'visitors', label: 'Security Gate', icon: DoorOpen },
+    { key: 'community', label: 'Community Info', icon: Megaphone },
+    { key: 'concierge', label: 'AI Concierge', icon: Bot },
+    { key: 'notifications', label: 'Notifications', icon: Bell },
+    { key: 'profile', label: 'Profile', icon: User },
   ],
   technician: [
-    { key: 'work_orders', label: 'Assigned Work Orders' },
-    { key: 'notifications', label: 'Notifications' },
-    { key: 'profile', label: 'Profile' },
+    { key: 'work_orders', label: 'Assigned Work Orders', icon: Wrench },
+    { key: 'community', label: 'Community Info', icon: Megaphone },
+    { key: 'notifications', label: 'Notifications', icon: Bell },
+    { key: 'profile', label: 'Profile', icon: User },
   ],
 }
 
@@ -105,7 +137,8 @@ export function App() {
   const [profileError, setProfileError] = useState<string | null>(null)
   const [loadingProfile, setLoadingProfile] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
-  const [activeTab, setActiveTab] = useState<TabKey>('complaints')
+  const [activeTab, setActiveTab] = useState<TabKey>('dashboard')
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   const [apartments, setApartments] = useState<ApartmentRecord[]>([])
   const [complaints, setComplaints] = useState<Complaint[]>([])
@@ -120,6 +153,11 @@ export function App() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [unreadCount, setUnreadCount] = useState(0)
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([])
+
+  const [residentDashboard, setResidentDashboard] = useState<ResidentDashboardSummary | null>(null)
+  const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([])
+  const [residentActivity, setResidentActivity] = useState<ResidentActivityItem[]>([])
+  const [communityInfo, setCommunityInfo] = useState<CommunityInfoResponse | null>(null)
 
   const [loadingDomain, setLoadingDomain] = useState(false)
   const [domainError, setDomainError] = useState<string | null>(null)
@@ -143,6 +181,12 @@ export function App() {
         setGroceryRequests([])
         setGroupOrders([])
         setBookings([])
+        setNotifications([])
+        setUnreadCount(0)
+        setResidentDashboard(null)
+        setFamilyMembers([])
+        setResidentActivity([])
+        setCommunityInfo(null)
         setProfileError(null)
       }
     })
@@ -155,7 +199,19 @@ export function App() {
     setLoadingDomain(true)
     setDomainError(null)
     try {
-      const tasks: Promise<unknown>[] = []
+      const tasks: Promise<unknown>[] = [
+        fetchCommunityInfo(token).then(setCommunityInfo),
+        fetchNotifications(token).then((r) => {
+          setNotifications(r.items)
+          setUnreadCount(r.unread_count)
+        }),
+      ]
+
+      if (actor.role === 'resident') {
+        tasks.push(fetchResidentDashboard(token).then(setResidentDashboard))
+        tasks.push(fetchFamilyMembers(token).then(setFamilyMembers))
+        tasks.push(fetchResidentActivity(token).then(setResidentActivity))
+      }
       if (actor.role === 'resident' || actor.role === 'admin' || actor.role === 'security') {
         tasks.push(fetchApartments(token).then(setApartments))
         tasks.push(fetchVisitors(token).then((r) => setVisitors(r.items)))
@@ -172,24 +228,10 @@ export function App() {
         tasks.push(fetchTechnicians(token).then(setTechnicians))
         tasks.push(fetchWorkOrders(token).then((r) => setWorkOrders(r.items)))
       }
-      tasks.push(
-        fetchNotifications(token)
-          .then((r) => {
-            setNotifications(r.items)
-            setUnreadCount(r.unread_count)
-          })
-          .catch(() => {
-            setNotifications([])
-            setUnreadCount(0)
-          }),
-      )
       if (actor.role === 'admin') {
-        tasks.push(
-          fetchAuditLogs(token)
-            .then(setAuditLogs)
-            .catch(() => setAuditLogs([])),
-        )
+        tasks.push(fetchAuditLogs(token).then(setAuditLogs))
       }
+
       const results = await Promise.allSettled(tasks)
       const firstRejected = results.find(
         (res): res is PromiseRejectedResult => res.status === 'rejected',
@@ -250,33 +292,50 @@ export function App() {
   }
 
   const tabs = useMemo(() => (user ? ROLE_TABS[user.role] : []), [user])
+  const currentTabMeta = tabs.find((t) => t.key === activeTab) ?? tabs[0]
 
-  return (
-    <div className="min-h-screen bg-slate-50">
-      <Navbar
-        user={user}
-        unreadCount={unreadCount}
-        onOpenNotifications={user ? () => setActiveTab('notifications') : undefined}
-        onSignOut={handleSignOut}
-        signingOut={signingOut}
-      />
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar user={null} onSignOut={handleSignOut} signingOut={signingOut} />
+        <div className="py-20 text-center text-sm text-slate-500">Checking session...</div>
+      </div>
+    )
+  }
 
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        {!authReady ? (
-          <div className="py-16 text-center text-sm text-slate-500">Checking session...</div>
-        ) : !accessToken ? (
+  if (!accessToken) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar user={null} onSignOut={handleSignOut} signingOut={signingOut} />
+        <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
           <AuthForm />
-        ) : loadingProfile && !user ? (
-          <div className="py-16 text-center text-sm text-slate-500">
-            Verifying identity and role with FastAPI...
-          </div>
-        ) : profileError ? (
-          <div className="mx-auto max-w-lg rounded-2xl border border-rose-200 bg-white p-6 shadow-sm">
+        </main>
+      </div>
+    )
+  }
+
+  if (loadingProfile && !user) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar user={null} onSignOut={handleSignOut} signingOut={signingOut} />
+        <div className="py-20 text-center text-sm text-slate-500">
+          Verifying identity and role with FastAPI...
+        </div>
+      </div>
+    )
+  }
+
+  if (profileError || !user) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar user={null} onSignOut={handleSignOut} signingOut={signingOut} />
+        <main className="mx-auto max-w-lg px-4 py-12">
+          <div className="rounded-2xl border border-rose-200 bg-white p-6 shadow-sm">
             <div className="flex items-start gap-3 text-rose-700">
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
               <div>
                 <h2 className="text-sm font-semibold">Unable to load your Nestly profile</h2>
-                <p className="mt-1 text-sm">{profileError}</p>
+                <p className="mt-1 text-sm">{profileError ?? 'Profile unavailable.'}</p>
                 <div className="mt-4 flex gap-2">
                   <button
                     type="button"
@@ -296,126 +355,252 @@ export function App() {
               </div>
             </div>
           </div>
-        ) : user ? (
-          <div className="space-y-6">
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h1 className="text-lg font-semibold text-slate-900">
-                    Welcome back, {user.display_name}
-                  </h1>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Role:{' '}
-                    <span className="font-medium capitalize text-slate-800">{user.role}</span> ·
-                    Multi-Agent Community Platform
-                  </p>
-                </div>
+        </main>
+      </div>
+    )
+  }
 
-                {user.apartments.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {user.apartments.map((apt) => (
-                      <span
-                        key={apt.id}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700"
-                      >
-                        <Home className="h-3.5 w-3.5 text-slate-500" />
-                        Block {apt.block} · Unit {apt.unit_number}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
+  const navigateTo = (tab: string) => {
+    if (tabs.some((t) => t.key === tab)) {
+      setActiveTab(tab as TabKey)
+    }
+    setMobileMenuOpen(false)
+  }
 
-              {(user.role === 'resident' || user.role === 'admin') && (
-                <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                      <Wrench className="h-3.5 w-3.5" /> Complaints
-                    </div>
-                    <p className="mt-1 text-xl font-semibold text-slate-900">{complaints.length}</p>
-                  </div>
-                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                      <DoorOpen className="h-3.5 w-3.5" /> Visitors
-                    </div>
-                    <p className="mt-1 text-xl font-semibold text-slate-900">{visitors.length}</p>
-                  </div>
-                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                      <ShoppingBasket className="h-3.5 w-3.5" /> Grocery &amp; Orders
-                    </div>
-                    <p className="mt-1 text-xl font-semibold text-slate-900">
-                      {groceryRequests.length + groupOrders.length}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                      <Calendar className="h-3.5 w-3.5" /> Bookings
-                    </div>
-                    <p className="mt-1 text-xl font-semibold text-slate-900">
-                      {bookings.filter((b) => b.status === 'confirmed').length}
-                    </p>
-                  </div>
-                </div>
-              )}
+  const renderSidebarContent = () => (
+    <div className="flex h-full flex-col justify-between bg-white">
+      <div>
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white shadow-xs">
+              <Building2 className="h-5 w-5" />
+            </div>
+            <div>
+              <span className="text-base font-bold tracking-tight text-slate-900">Nestly</span>
+              <p className="text-[11px] text-slate-500 capitalize">{user.role} Portal</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
 
-              <nav className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
-                {tabs.map((tab) => (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setActiveTab(tab.key)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
-                      activeTab === tab.key
-                        ? 'bg-slate-900 text-white'
-                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+        <nav className="space-y-1 p-3">
+          {tabs.map((tab) => {
+            const Icon = tab.icon
+            const active = activeTab === tab.key
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => navigateTo(tab.key)}
+                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${
+                  active
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {tab.label}
+                </span>
+                {tab.key === 'notifications' && unreadCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                      active ? 'bg-white text-slate-900' : 'bg-indigo-600 text-white'
                     }`}
                   >
-                    {tab.key === 'concierge' && <Bot className="h-3.5 w-3.5" />}
-                    {tab.key === 'notifications' && <Bell className="h-3.5 w-3.5" />}
-                    {tab.key === 'profile' && <User className="h-3.5 w-3.5" />}
-                    {tab.label}
-                  </button>
-                ))}
-              </nav>
-            </section>
-
-            {domainError && (
-              <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{domainError}</span>
-              </div>
-            )}
-
-            {activeTab === 'concierge' && (
-              <AgentConciergePanel
-                accessToken={accessToken}
-                user={user}
-                onWorkflowCompleted={() => void refreshRoleData(accessToken, user)}
-              />
-            )}
-
-            {activeTab === 'complaints' && (user.role === 'resident' || user.role === 'admin') && (
-              <div className="space-y-6">
-                {user.role === 'resident' && (
-                  <ComplaintForm
-                    accessToken={accessToken}
-                    apartments={user.apartments}
-                    onCreated={(created) => setComplaints((prev) => [created, ...prev])}
-                  />
+                    {unreadCount}
+                  </span>
                 )}
-                <ComplaintList
-                  accessToken={accessToken}
-                  role={user.role}
-                  complaints={complaints}
-                  loading={loadingDomain}
-                  error={null}
-                  onRefresh={() => void refreshRoleData(accessToken, user)}
-                />
-              </div>
-            )}
+              </button>
+            )
+          })}
+        </nav>
+      </div>
 
-            {activeTab === 'work_orders' && (user.role === 'admin' || user.role === 'technician') && (
+      <div className="border-t border-slate-100 p-4">
+        <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-900 text-xs font-bold text-white">
+            {user.avatar_url ? (
+              <img src={user.avatar_url} alt={user.display_name} className="h-full w-full object-cover" />
+            ) : (
+              user.display_name.slice(0, 2).toUpperCase()
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-slate-900">{user.display_name}</p>
+            <p className="truncate text-[11px] text-slate-500">
+              {user.apartments[0]
+                ? `Block ${user.apartments[0].block} · ${user.apartments[0].unit_number}`
+                : user.email}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleSignOut()}
+          disabled={signingOut}
+          className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          {signingOut ? 'Signing out...' : 'Sign out'}
+        </button>
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+      {/* Desktop Sidebar */}
+      <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white lg:block">
+        <div className="sticky top-0 h-screen overflow-y-auto">{renderSidebarContent()}</div>
+      </aside>
+
+      {/* Mobile Slide-Over Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-slate-900/50"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 h-full w-72 max-w-[85vw] border-r border-slate-200 bg-white shadow-xl">
+            {renderSidebarContent()}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Shell */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-xs sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 lg:hidden"
+              aria-label="Open navigation"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                {currentTabMeta?.label ?? 'Nestly'}
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                {user.apartments[0]
+                  ? `Block ${user.apartments[0].block} · Unit ${user.apartments[0].unit_number}${
+                      user.apartments[0].floor_number
+                        ? ` · Floor ${user.apartments[0].floor_number}`
+                        : ''
+                    }`
+                  : 'Nestly Smart Residential Community'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => navigateTo('notifications')}
+              className="relative inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Bell className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Alerts</span>
+              {unreadCount > 0 && (
+                <span className="rounded-full bg-indigo-600 px-1.5 py-0.2 text-[10px] font-semibold text-white">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+          {domainError && (
+            <div className="mb-6 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{domainError}</span>
+            </div>
+          )}
+
+          {activeTab === 'dashboard' && user.role === 'resident' && (
+            <ResidentDashboardPanel
+              user={user}
+              dashboard={residentDashboard}
+              loading={loadingDomain}
+              error={null}
+              onRefresh={() => void refreshRoleData(accessToken, user)}
+              onNavigate={navigateTo}
+            />
+          )}
+
+          {activeTab === 'profile' && (
+            <ProfilePanel
+              accessToken={accessToken}
+              user={user}
+              familyMembers={familyMembers}
+              onUpdated={(updated) => setUser(updated)}
+              onFamilyChanged={() => void refreshRoleData(accessToken, user)}
+            />
+          )}
+
+          {activeTab === 'community' && (
+            <CommunityInfoPanel
+              accessToken={accessToken}
+              user={user}
+              info={communityInfo}
+              loading={loadingDomain}
+              error={null}
+              onRefresh={() => void refreshRoleData(accessToken, user)}
+            />
+          )}
+
+          {activeTab === 'activity' && user.role === 'resident' && (
+            <ResidentActivityPanel
+              activity={residentActivity}
+              bookings={bookings}
+              groceryRequests={groceryRequests}
+              groupOrders={groupOrders}
+              loading={loadingDomain}
+              error={null}
+              onRefresh={() => void refreshRoleData(accessToken, user)}
+            />
+          )}
+
+          {activeTab === 'concierge' && (
+            <AgentConciergePanel
+              accessToken={accessToken}
+              user={user}
+              onWorkflowCompleted={() => void refreshRoleData(accessToken, user)}
+            />
+          )}
+
+          {activeTab === 'complaints' && (user.role === 'resident' || user.role === 'admin') && (
+            <div className="space-y-6">
+              {user.role === 'resident' && (
+                <ComplaintForm
+                  accessToken={accessToken}
+                  apartments={user.apartments}
+                  onCreated={() => void refreshRoleData(accessToken, user)}
+                />
+              )}
+              <ComplaintList
+                accessToken={accessToken}
+                role={user.role}
+                complaints={complaints}
+                loading={loadingDomain}
+                error={null}
+                onRefresh={() => void refreshRoleData(accessToken, user)}
+              />
+            </div>
+          )}
+
+          {activeTab === 'work_orders' &&
+            (user.role === 'admin' || user.role === 'technician') && (
               <MaintenancePanel
                 accessToken={accessToken}
                 user={user}
@@ -428,65 +613,56 @@ export function App() {
               />
             )}
 
-            {activeTab === 'visitors' &&
-              (user.role === 'resident' || user.role === 'admin' || user.role === 'security') && (
-                <VisitorsPanel
-                  accessToken={accessToken}
-                  user={user}
-                  apartments={apartments}
-                  visitors={visitors}
-                  loading={loadingDomain}
-                  error={null}
-                  onRefresh={() => void refreshRoleData(accessToken, user)}
-                />
-              )}
-
-            {activeTab === 'grocery' && (user.role === 'resident' || user.role === 'admin') && (
-              <GroceryPanel
+          {activeTab === 'visitors' &&
+            (user.role === 'resident' || user.role === 'admin' || user.role === 'security') && (
+              <VisitorsPanel
                 accessToken={accessToken}
                 user={user}
-                requests={groceryRequests}
-                vendors={vendors}
-                groupOrders={groupOrders}
+                apartments={apartments}
+                visitors={visitors}
                 loading={loadingDomain}
                 error={null}
                 onRefresh={() => void refreshRoleData(accessToken, user)}
               />
             )}
 
-            {activeTab === 'facilities' && (user.role === 'resident' || user.role === 'admin') && (
-              <FacilitiesPanel
-                accessToken={accessToken}
-                user={user}
-                facilities={facilities}
-                bookings={bookings}
-                loading={loadingDomain}
-                error={null}
-                onRefresh={() => void refreshRoleData(accessToken, user)}
-              />
-            )}
+          {activeTab === 'grocery' && (user.role === 'resident' || user.role === 'admin') && (
+            <GroceryPanel
+              accessToken={accessToken}
+              user={user}
+              requests={groceryRequests}
+              vendors={vendors}
+              groupOrders={groupOrders}
+              loading={loadingDomain}
+              error={null}
+              onRefresh={() => void refreshRoleData(accessToken, user)}
+            />
+          )}
 
-            {activeTab === 'notifications' && (
-              <NotificationsPanel
-                accessToken={accessToken}
-                user={user}
-                notifications={notifications}
-                auditLogs={auditLogs}
-                loading={loadingDomain}
-                onRefresh={() => void refreshRoleData(accessToken, user)}
-              />
-            )}
+          {activeTab === 'facilities' && (user.role === 'resident' || user.role === 'admin') && (
+            <FacilitiesPanel
+              accessToken={accessToken}
+              user={user}
+              facilities={facilities}
+              bookings={bookings}
+              loading={loadingDomain}
+              error={null}
+              onRefresh={() => void refreshRoleData(accessToken, user)}
+            />
+          )}
 
-            {activeTab === 'profile' && (
-              <ProfilePanel
-                accessToken={accessToken}
-                user={user}
-                onUpdated={(updated) => setUser(updated)}
-              />
-            )}
-          </div>
-        ) : null}
-      </main>
+          {activeTab === 'notifications' && (
+            <NotificationsPanel
+              accessToken={accessToken}
+              user={user}
+              notifications={notifications}
+              auditLogs={auditLogs}
+              loading={loadingDomain}
+              onRefresh={() => void refreshRoleData(accessToken, user)}
+            />
+          )}
+        </main>
+      </div>
     </div>
   )
 }

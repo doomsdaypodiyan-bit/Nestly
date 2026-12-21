@@ -6,6 +6,10 @@ import type {
   AuditLogEntry,
   Booking,
   BookingListResponse,
+  CommunityContact,
+  CommunityEvent,
+  CommunityInfoResponse,
+  CommunityNotice,
   Complaint,
   ComplaintCategory,
   ComplaintClassification,
@@ -16,12 +20,16 @@ import type {
   EligibleTechnician,
   Facility,
   FacilityAvailability,
+  FamilyMember,
+  FamilyMemberCreateInput,
   GroceryListResponse,
   GroceryRequest,
   GroceryRequestCreateInput,
   GroupOrder,
   NotificationItem,
   NotificationListResponse,
+  ResidentActivityItem,
+  ResidentDashboardSummary,
   Technician,
   Vendor,
   VendorComparisonOption,
@@ -82,7 +90,7 @@ export function fetchCurrentUser(accessToken: string): Promise<CurrentUser> {
 
 export function updateProfile(
   accessToken: string,
-  input: { display_name?: string; phone?: string },
+  input: { display_name?: string; phone?: string; avatar_url?: string },
 ): Promise<CurrentUser> {
   return requestJson<CurrentUser>('/api/profile', accessToken, {
     method: 'PATCH',
@@ -372,4 +380,83 @@ export function fetchAgentExecutions(accessToken: string): Promise<AgentExecutio
 
 export function fetchAgentMetrics(accessToken: string): Promise<AgentMetrics> {
   return requestJson<AgentMetrics>('/api/agent/metrics', accessToken)
+}
+
+export function fetchResidentDashboard(accessToken: string): Promise<ResidentDashboardSummary> {
+  return requestJson<ResidentDashboardSummary>('/api/resident/dashboard', accessToken)
+}
+
+export function fetchFamilyMembers(accessToken: string): Promise<FamilyMember[]> {
+  return requestJson<FamilyMember[]>('/api/resident/family-members', accessToken)
+}
+
+export function createFamilyMember(
+  accessToken: string,
+  input: FamilyMemberCreateInput,
+): Promise<FamilyMember> {
+  return requestJson<FamilyMember>('/api/resident/family-members', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function deleteFamilyMember(
+  accessToken: string,
+  memberId: string,
+): Promise<{ status: string; id: string }> {
+  return requestJson(`/api/resident/family-members/${memberId}`, accessToken, {
+    method: 'DELETE',
+  })
+}
+
+export function fetchResidentActivity(accessToken: string): Promise<ResidentActivityItem[]> {
+  return requestJson<ResidentActivityItem[]>('/api/resident/activity', accessToken)
+}
+
+export function fetchCommunityInfo(accessToken: string): Promise<CommunityInfoResponse> {
+  return requestJson<CommunityInfoResponse>('/api/community/info', accessToken)
+}
+
+export function publishCommunityNotice(
+  accessToken: string,
+  input: { title: string; content: string; category: string; pinned: boolean },
+): Promise<CommunityNotice> {
+  return requestJson<CommunityNotice>('/api/community/notices', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function publishCommunityEvent(
+  accessToken: string,
+  input: {
+    title: string
+    description: string
+    location: string
+    event_date: string
+    organizer: string
+  },
+): Promise<CommunityEvent> {
+  return requestJson<CommunityEvent>('/api/community/events', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function createCommunityContact(
+  accessToken: string,
+  input: {
+    name: string
+    role_title: string
+    department: string
+    phone: string
+    email?: string
+    availability: string
+    is_emergency: boolean
+  },
+): Promise<CommunityContact> {
+  return requestJson<CommunityContact>('/api/community/contacts', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
 }

@@ -236,7 +236,117 @@ def main() -> int:
             }
         ).execute()
 
-    print("Nestly Week 2 demo seed complete (facilities, demo vendors/quotes, visitors, grocery & bookings).")
+    # 6. Seed Resident Portal Community Info & Family Members
+    try:
+        existing_family = client.table("family_members").select("id").limit(1).execute().data or []
+        if not existing_family and residents:
+            client.table("family_members").insert(
+                [
+                    {
+                        "resident_id": residents[0]["id"],
+                        "apartment_id": "11111111-1111-4111-8111-111111111101",
+                        "full_name": "Ananya Mehta",
+                        "relationship": "spouse",
+                        "age": 32,
+                        "phone": "+1-555-0142",
+                    },
+                    {
+                        "resident_id": residents[0]["id"],
+                        "apartment_id": "11111111-1111-4111-8111-111111111101",
+                        "full_name": "Reya Mehta",
+                        "relationship": "child",
+                        "age": 7,
+                    },
+                ]
+            ).execute()
+
+        existing_notices = client.table("community_notices").select("id").limit(1).execute().data or []
+        if not existing_notices:
+            client.table("community_notices").insert(
+                [
+                    {
+                        "title": "Scheduled Water Tank Cleaning — Block A & B",
+                        "content": "Overhead tank sanitization will take place this Saturday from 10:00 AM to 1:00 PM. Please store water beforehand.",
+                        "category": "maintenance",
+                        "pinned": True,
+                        "published_by": admin_users[0]["id"] if admin_users else None,
+                    },
+                    {
+                        "title": "Smart Gate Visitor Approval Policy Reminder",
+                        "content": "All delivery & guest entries require explicit resident app approval before security check-in.",
+                        "category": "security",
+                        "pinned": False,
+                        "published_by": admin_users[0]["id"] if admin_users else None,
+                    },
+                    {
+                        "title": "Weekly Organic Farm Co-op Window Open",
+                        "content": "Submit grocery needs by Wednesday evening to join Friday's discounted wholesale community drop.",
+                        "category": "general",
+                        "pinned": False,
+                        "published_by": admin_users[0]["id"] if admin_users else None,
+                    },
+                ]
+            ).execute()
+
+        existing_events = client.table("community_events").select("id").limit(1).execute().data or []
+        if not existing_events:
+            now = datetime.now(timezone.utc)
+            client.table("community_events").insert(
+                [
+                    {
+                        "title": "Community Yoga & Wellness Morning",
+                        "description": "Guided outdoor sunrise yoga session followed by herbal tea.",
+                        "location": "Clubhouse Multi-Purpose Lawn",
+                        "event_date": (now + timedelta(days=3)).replace(hour=7, minute=30, second=0, microsecond=0).isoformat(),
+                        "organizer": "Nestly Wellness Club",
+                    },
+                    {
+                        "title": "Monthly Residents Townhall & Q&A",
+                        "description": "Review quarterly maintenance upgrades, EV charging slots, and security improvements.",
+                        "location": "Clubhouse Multi-Purpose Hall",
+                        "event_date": (now + timedelta(days=7)).replace(hour=18, minute=0, second=0, microsecond=0).isoformat(),
+                        "organizer": "Priya Nair · Community Admin",
+                    },
+                ]
+            ).execute()
+
+        existing_contacts = client.table("community_contacts").select("id").limit(1).execute().data or []
+        if not existing_contacts:
+            client.table("community_contacts").insert(
+                [
+                    {
+                        "name": "Main Gate Security Desk",
+                        "role_title": "24/7 Gate & Patrol Control",
+                        "department": "Security",
+                        "phone": "+1-555-0199",
+                        "email": "security@nestly.local",
+                        "availability": "24/7 Emergency & Gate",
+                        "is_emergency": True,
+                    },
+                    {
+                        "name": "Priya Nair",
+                        "role_title": "Community Manager",
+                        "department": "Administration",
+                        "phone": "+1-555-0100",
+                        "email": "admin@nestly.local",
+                        "availability": "Mon–Sat · 09:00–18:00",
+                        "is_emergency": False,
+                    },
+                    {
+                        "name": "Carlos Rivera",
+                        "role_title": "Lead Maintenance Engineer",
+                        "department": "Facility Maintenance",
+                        "phone": "+1-555-0177",
+                        "email": "tech1@nestly.local",
+                        "availability": "Daily · 08:00–20:00",
+                        "is_emergency": False,
+                    },
+                ]
+            ).execute()
+    except Exception as exc:
+        print(f"Note: Resident portal tables skipped or pending migration ({exc}).")
+
+    print("Nestly Week 2 + Resident Portal demo seed complete.")
     if not admin_users:
         print("Note: Run scripts/seed_demo.py first if admin/security/technician users are missing.")
     return 0

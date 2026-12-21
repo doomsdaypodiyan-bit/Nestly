@@ -38,6 +38,14 @@ from app.schemas.platform import (
     AuditLogResponse,
     NotificationResponse,
 )
+from app.schemas.resident import (
+    CommunityContactResponse,
+    CommunityEventResponse,
+    CommunityNoticeResponse,
+    FamilyMemberResponse,
+    FamilyRelationship,
+    NoticeCategory,
+)
 from app.schemas.visitor import (
     ApprovalDecision,
     VisitorEntryLogResponse,
@@ -81,6 +89,10 @@ class InMemoryTestRepository:
     agent_logs: list[AgentExecutionSummary] = field(default_factory=list)
     idempotency_records: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     booking_reminders_sent: set[str] = field(default_factory=set)
+    family_members: list[FamilyMemberResponse] = field(default_factory=list)
+    community_notices: list[CommunityNoticeResponse] = field(default_factory=list)
+    community_events: list[CommunityEventResponse] = field(default_factory=list)
+    community_contacts: list[CommunityContactResponse] = field(default_factory=list)
 
     def get_user_profile(
         self, user_id: str, email: str | None, access_token: str | None = None
@@ -96,6 +108,7 @@ class InMemoryTestRepository:
         email: str | None,
         display_name: str | None,
         phone: str | None,
+        avatar_url: str | None = None,
         access_token: str | None = None,
     ) -> CurrentUserResponse | None:
         profile = self.profiles.get(user_id)
@@ -106,6 +119,8 @@ class InMemoryTestRepository:
             updates["display_name"] = display_name.strip()
         if phone is not None:
             updates["phone"] = phone.strip() or None
+        if avatar_url is not None:
+            updates["avatar_url"] = avatar_url.strip() or None
         updated = profile.model_copy(update=updates)
         self.profiles[user_id] = updated
         return updated
@@ -116,7 +131,11 @@ class InMemoryTestRepository:
         if resident_id is None:
             return [
                 ApartmentRecord(
-                    id=a.id, block=a.block, unit_number=a.unit_number, status=a.status
+                    id=a.id,
+                    block=a.block,
+                    unit_number=a.unit_number,
+                    floor_number=a.floor_number,
+                    status=a.status,
                 )
                 for a in self.apartments.values()
             ]
@@ -125,7 +144,11 @@ class InMemoryTestRepository:
             return []
         return [
             ApartmentRecord(
-                id=a.id, block=a.block, unit_number=a.unit_number, status=a.status
+                id=a.id,
+                block=a.block,
+                unit_number=a.unit_number,
+                floor_number=a.floor_number,
+                status=a.status,
             )
             for a in profile.apartments
         ]
@@ -143,6 +166,7 @@ class InMemoryTestRepository:
         category: ComplaintCategory,
         description: str,
         priority: ComplaintPriority,
+        image_urls: list[str] | None = None,
         access_token: str | None = None,
     ) -> ComplaintResponse:
         now = datetime.now(timezone.utc)
@@ -158,6 +182,7 @@ class InMemoryTestRepository:
             priority=priority,
             ai_suggested_priority=None,
             status=ComplaintStatus.SUBMITTED,
+            image_urls=list(image_urls or []),
             created_at=now,
             updated_at=now,
         )
@@ -852,6 +877,128 @@ class InMemoryTestRepository:
     ) -> None:
         self.idempotency_records[(idempotency_key, actor_id)] = result_json
 
+    def list_family_members(
+        self, resident_id: str, access_token: str | None = None
+    ) -> list[FamilyMemberResponse]:
+        return [m for m in self.family_members if m.resident_id == resident_id]
+
+    def create_family_member(
+        self,
+        resident_id: str,
+        apartment_id: str | None,
+        full_name: str,
+        relationship: FamilyRelationship,
+        age: int | None,
+        phone: str | None,
+        access_token: str | None = None,
+    ) -> FamilyMemberResponse:
+        m = FamilyMemberResponse(
+            id=str(uuid4()),
+            resident_id=resident_id,
+            apartment_id=apartment_id,
+            full_name=full_name,
+            relationship=relationship,
+            age=age,
+            phone=phone,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.family_members.append(m)
+        return m
+
+    def delete_family_member(
+        self, member_id: str, resident_id: str, access_token: str | None = None
+    ) -> bool:
+        for idx, m in enumerate(self.family_members):
+            if m.id == member_id and m.resident_id == resident_id:
+                del self.family_members[idx]
+                return True
+        return False
+
+    def list_community_notices(
+        self, access_token: str | None = None
+    ) -> list[CommunityNoticeResponse]:
+        return sorted(
+            self.community_notices,
+            key=lambda n: (not n.pinned, -n.created_at.timestamp()),
+        )
+
+    def create_community_notice(
+        self,
+        title: str,
+        content: str,
+        category: NoticeCategory,
+        pinned: bool,
+        published_by: str,
+        access_token: str | None = None,
+    ) -> CommunityNoticeResponse:
+        notice = CommunityNoticeResponse(
+            id=str(uuid4()),
+            title=title,
+            content=content,
+            category=category,
+            pinned=pinned,
+            published_by=published_by,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.community_notices.insert(0, notice)
+        return notice
+
+    def list_community_events(
+        self, access_token: str | None = None
+    ) -> list[CommunityEventResponse]:
+        return sorted(self.community_events, key=lambda e: e.event_date)
+
+    def create_community_event(
+        self,
+        title: str,
+        description: str,
+        location: str,
+        event_date: datetime,
+        organizer: str,
+        access_token: str | None = None,
+    ) -> CommunityEventResponse:
+        event = CommunityEventResponse(
+            id=str(uuid4()),
+            title=title,
+            description=description,
+            location=location,
+            event_date=event_date,
+            organizer=organizer,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.community_events.append(event)
+        return event
+
+    def list_community_contacts(
+        self, access_token: str | None = None
+    ) -> list[CommunityContactResponse]:
+        return list(self.community_contacts)
+
+    def create_community_contact(
+        self,
+        name: str,
+        role_title: str,
+        department: str,
+        phone: str,
+        email: str | None,
+        availability: str,
+        is_emergency: bool,
+        access_token: str | None = None,
+    ) -> CommunityContactResponse:
+        contact = CommunityContactResponse(
+            id=str(uuid4()),
+            name=name,
+            role_title=role_title,
+            department=department,
+            phone=phone,
+            email=email,
+            availability=availability,
+            is_emergency=is_emergency,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.community_contacts.append(contact)
+        return contact
+
 
 class FakeTokenVerifier:
     """Maps static test tokens to verified user identities."""
@@ -880,10 +1027,20 @@ def test_repo() -> InMemoryTestRepository:
     """Populate a clean multi-role community dataset for each test."""
     now = datetime.now(timezone.utc)
     apt_a101 = ApartmentSummary(
-        id=APT_A101, block="A", unit_number="101", status="occupied", relationship="owner"
+        id=APT_A101,
+        block="A",
+        unit_number="101",
+        floor_number=1,
+        status="occupied",
+        relationship="owner",
     )
     apt_b201 = ApartmentSummary(
-        id=APT_B201, block="B", unit_number="201", status="occupied", relationship="tenant"
+        id=APT_B201,
+        block="B",
+        unit_number="201",
+        floor_number=2,
+        status="occupied",
+        relationship="tenant",
     )
 
     return InMemoryTestRepository(

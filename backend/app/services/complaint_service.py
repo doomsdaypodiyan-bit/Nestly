@@ -45,6 +45,7 @@ def submit_complaint(
         category=payload.category,
         description=payload.description,
         priority=payload.priority,
+        image_urls=payload.image_urls,
         access_token=access_token,
     )
 

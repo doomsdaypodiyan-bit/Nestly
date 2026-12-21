@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react'
-import { AlertCircle, CheckCircle2, Send } from 'lucide-react'
+import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { AlertCircle, CheckCircle2, ImagePlus, Send, X } from 'lucide-react'
 import { ApiClientError, submitComplaint } from '../lib/api'
+import { compressImageFileToDataUrl } from '../lib/imageUtils'
 import type {
   ApartmentSummary,
   Complaint,
@@ -37,11 +38,33 @@ export function ComplaintForm({ accessToken, apartments, onCreated }: ComplaintF
   const [priority, setPriority] = useState<ComplaintPriority>('medium')
   const [apartmentId, setApartmentId] = useState<string>(apartments[0]?.id ?? '')
   const [description, setDescription] = useState('')
+  const [imageUrls, setImageUrls] = useState<string[]>([])
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
 
   const selectedApartmentId = apartmentId || apartments[0]?.id || ''
+
+  async function handleAttachPhotos(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? [])
+    if (files.length === 0) return
+    setError(null)
+    const remaining = Math.max(0, 3 - imageUrls.length)
+    if (remaining === 0) {
+      setError('You can attach up to 3 images per complaint.')
+      return
+    }
+    try {
+      const encoded = await Promise.all(
+        files.slice(0, remaining).map((f) => compressImageFileToDataUrl(f, 720, 0.72)),
+      )
+      setImageUrls((prev) => [...prev, ...encoded].slice(0, 3))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to attach image.')
+    } finally {
+      e.target.value = ''
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -65,8 +88,10 @@ export function ComplaintForm({ accessToken, apartments, onCreated }: ComplaintF
         priority,
         apartment_id: selectedApartmentId,
         description: trimmed,
+        image_urls: imageUrls,
       })
       setDescription('')
+      setImageUrls([])
       setSuccess(`Complaint saved (${created.status}) for ${created.apartment_label ?? 'your unit'}.`)
       onCreated(created)
     } catch (err) {
@@ -188,6 +213,45 @@ export function ComplaintForm({ accessToken, apartments, onCreated }: ComplaintF
             placeholder="Describe the issue, exact location, and any access notes..."
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
           />
+        </div>
+
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-700">
+              Photo attachments (optional, max 3)
+            </span>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
+              <ImagePlus className="h-3.5 w-3.5" />
+              Attach photos
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(e) => void handleAttachPhotos(e)}
+                className="hidden"
+              />
+            </label>
+          </div>
+          {imageUrls.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap gap-2.5">
+              {imageUrls.map((src, idx) => (
+                <div
+                  key={`${idx}-${src.slice(0, 24)}`}
+                  className="relative h-20 w-20 overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+                >
+                  <img src={src} alt={`Attachment ${idx + 1}`} className="h-full w-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => setImageUrls((prev) => prev.filter((_, i) => i !== idx))}
+                    className="absolute right-1 top-1 rounded-full bg-slate-900/80 p-0.5 text-white hover:bg-slate-900"
+                    title="Remove photo"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex justify-end">

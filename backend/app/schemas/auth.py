@@ -20,6 +20,7 @@ class ApartmentSummary(BaseModel):
     id: str
     block: str
     unit_number: str
+    floor_number: int | None = None
     status: str
     relationship: str
 
@@ -30,6 +31,7 @@ class ApartmentRecord(BaseModel):
     id: str
     block: str
     unit_number: str
+    floor_number: int | None = None
     status: str
 
 
@@ -40,6 +42,7 @@ class ProfileUpdate(BaseModel):
 
     display_name: str | None = Field(default=None, min_length=2, max_length=100)
     phone: str | None = Field(default=None, max_length=30)
+    avatar_url: str | None = Field(default=None, max_length=350000)
 
 
 class CurrentUserResponse(BaseModel):
@@ -50,5 +53,6 @@ class CurrentUserResponse(BaseModel):
     role: UserRole
     display_name: str
     phone: str | None = None
+    avatar_url: str | None = None
     created_at: datetime
     apartments: list[ApartmentSummary] = []

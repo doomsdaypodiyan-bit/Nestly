@@ -36,6 +36,7 @@ export interface ApartmentSummary {
   id: string
   block: string
   unit_number: string
+  floor_number: number | null
   status: string
   relationship: string
 }
@@ -44,6 +45,7 @@ export interface ApartmentRecord {
   id: string
   block: string
   unit_number: string
+  floor_number: number | null
   status: string
 }
 
@@ -53,6 +55,7 @@ export interface CurrentUser {
   role: UserRole
   display_name: string
   phone: string | null
+  avatar_url: string | null
   created_at: string
   apartments: ApartmentSummary[]
 }
@@ -70,6 +73,7 @@ export interface Complaint {
   ai_confidence: number | null
   ai_reason: string | null
   status: ComplaintStatus
+  image_urls: string[]
   resolution_confirmed_by: string | null
   resolution_confirmed_at: string | null
   created_at: string
@@ -104,6 +108,7 @@ export interface ComplaintCreateInput {
   description: string
   apartment_id?: string
   priority: ComplaintPriority
+  image_urls?: string[]
 }
 
 export interface Technician {
@@ -396,4 +401,92 @@ export interface AgentMetrics {
   tool_execution_success_rate: number
   approval_enforcement_blocks: number
   median_latency_ms: number
+}
+
+export type FamilyRelationship = 'spouse' | 'child' | 'parent' | 'sibling' | 'other'
+
+export interface FamilyMember {
+  id: string
+  resident_id: string
+  apartment_id: string | null
+  full_name: string
+  relationship: FamilyRelationship
+  age: number | null
+  phone: string | null
+  created_at: string
+}
+
+export interface FamilyMemberCreateInput {
+  full_name: string
+  relationship: FamilyRelationship
+  age?: number
+  phone?: string
+  apartment_id?: string
+}
+
+export type NoticeCategory = 'general' | 'maintenance' | 'security' | 'billing' | 'urgent'
+
+export interface CommunityNotice {
+  id: string
+  title: string
+  content: string
+  category: NoticeCategory
+  pinned: boolean
+  published_by: string | null
+  created_at: string
+}
+
+export interface CommunityEvent {
+  id: string
+  title: string
+  description: string
+  location: string
+  event_date: string
+  organizer: string
+  created_at: string
+}
+
+export interface CommunityContact {
+  id: string
+  name: string
+  role_title: string
+  department: string
+  phone: string
+  email: string | null
+  availability: string
+  is_emergency: boolean
+  created_at: string
+}
+
+export interface CommunityInfoResponse {
+  notices: CommunityNotice[]
+  events: CommunityEvent[]
+  contacts: CommunityContact[]
+}
+
+export interface ResidentActivityItem {
+  id: string
+  activity_type: string
+  title: string
+  description: string
+  status: string
+  timestamp: string
+  metadata: Record<string, unknown>
+}
+
+export interface StatusBreakdownItem {
+  label: string
+  count: number
+}
+
+export interface ResidentDashboardSummary {
+  total_family_members: number
+  active_service_requests: number
+  pending_maintenance_complaints: number
+  upcoming_bookings: number
+  unread_notifications: number
+  complaint_status_breakdown: StatusBreakdownItem[]
+  complaint_category_breakdown: StatusBreakdownItem[]
+  recent_announcements: CommunityNotice[]
+  next_booking: Booking | null
 }

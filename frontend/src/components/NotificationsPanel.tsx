@@ -22,6 +22,27 @@ export function NotificationsPanel({
 }: NotificationsPanelProps) {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [errMsg, setErrMsg] = useState<string | null>(null)
+  const [categoryFilter, setCategoryFilter] = useState<
+    'all' | 'maintenance' | 'security' | 'bookings' | 'grocery'
+  >('all')
+
+  const filteredNotifications = notifications.filter((n) => {
+    if (categoryFilter === 'all') return true
+    const evt = n.event_type.toLowerCase()
+    if (categoryFilter === 'maintenance') {
+      return evt.includes('work_order') || evt.includes('complaint')
+    }
+    if (categoryFilter === 'security') {
+      return evt.includes('visitor') || evt.includes('security')
+    }
+    if (categoryFilter === 'bookings') {
+      return evt.includes('booking')
+    }
+    if (categoryFilter === 'grocery') {
+      return evt.includes('group_order') || evt.includes('grocery')
+    }
+    return true
+  })
 
   async function handleMarkRead(id: string) {
     setBusyId(id)
@@ -63,14 +84,41 @@ export function NotificationsPanel({
 
         {errMsg && <p className="mt-3 text-xs text-rose-700">{errMsg}</p>}
 
-        {notifications.length === 0 ? (
+        <div className="mt-4 flex flex-wrap gap-1.5">
+          {(
+            [
+              { key: 'all', label: 'All Alerts' },
+              { key: 'maintenance', label: 'Maintenance' },
+              { key: 'security', label: 'Security Alerts' },
+              { key: 'bookings', label: 'Bookings' },
+              { key: 'grocery', label: 'Grocery Orders' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setCategoryFilter(tab.key)}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                categoryFilter === tab.key
+                  ? 'bg-slate-900 text-white'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {filteredNotifications.length === 0 ? (
           <div className="mt-5 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
             <Mail className="mx-auto h-6 w-6 text-slate-400" />
-            <p className="mt-2 text-xs text-slate-500">No notifications recorded yet.</p>
+            <p className="mt-2 text-xs text-slate-500">
+              No notifications in this category yet.
+            </p>
           </div>
         ) : (
           <ul className="mt-4 space-y-2.5">
-            {notifications.map((n) => (
+            {filteredNotifications.map((n) => (
               <li
                 key={n.id}
                 className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${

@@ -11,8 +11,12 @@ from app.database.mappers import (
     map_apartment,
     map_audit_log,
     map_booking,
+    map_community_contact,
+    map_community_event,
+    map_community_notice,
     map_complaint,
     map_facility,
+    map_family_member,
     map_grocery_request,
     map_group_order,
     map_notification,
@@ -47,6 +51,14 @@ from app.schemas.platform import (
     AuditLogResponse,
     NotificationResponse,
 )
+from app.schemas.resident import (
+    CommunityContactResponse,
+    CommunityEventResponse,
+    CommunityNoticeResponse,
+    FamilyMemberResponse,
+    FamilyRelationship,
+    NoticeCategory,
+)
 from app.schemas.visitor import (
     ApprovalDecision,
     VisitorEntryLogResponse,
@@ -57,7 +69,7 @@ from app.schemas.visitor import (
 COMPLAINT_SELECT = (
     "id, resident_id, apartment_id, category, description, priority, "
     "ai_suggested_priority, ai_suggested_category, ai_confidence, ai_reason, "
-    "status, resolution_confirmed_by, resolution_confirmed_at, created_at, updated_at, "
+    "status, image_urls, resolution_confirmed_by, resolution_confirmed_at, created_at, updated_at, "
     "apartments(block, unit_number)"
 )
 WORK_ORDER_SELECT = (
@@ -98,6 +110,7 @@ class DataRepository(Protocol):
         email: str | None,
         display_name: str | None,
         phone: str | None,
+        avatar_url: str | None = None,
         access_token: str | None = None,
     ) -> CurrentUserResponse | None: ...
 
@@ -116,6 +129,7 @@ class DataRepository(Protocol):
         category: ComplaintCategory,
         description: str,
         priority: ComplaintPriority,
+        image_urls: list[str] | None = None,
         access_token: str | None = None,
     ) -> ComplaintResponse: ...
 
@@ -437,6 +451,69 @@ class DataRepository(Protocol):
         access_token: str | None = None,
     ) -> None: ...
 
+    def list_family_members(
+        self, resident_id: str, access_token: str | None = None
+    ) -> list[FamilyMemberResponse]: ...
+
+    def create_family_member(
+        self,
+        resident_id: str,
+        apartment_id: str | None,
+        full_name: str,
+        relationship: FamilyRelationship,
+        age: int | None,
+        phone: str | None,
+        access_token: str | None = None,
+    ) -> FamilyMemberResponse: ...
+
+    def delete_family_member(
+        self, member_id: str, resident_id: str, access_token: str | None = None
+    ) -> bool: ...
+
+    def list_community_notices(
+        self, access_token: str | None = None
+    ) -> list[CommunityNoticeResponse]: ...
+
+    def create_community_notice(
+        self,
+        title: str,
+        content: str,
+        category: NoticeCategory,
+        pinned: bool,
+        published_by: str,
+        access_token: str | None = None,
+    ) -> CommunityNoticeResponse: ...
+
+    def list_community_events(
+        self, access_token: str | None = None
+    ) -> list[CommunityEventResponse]: ...
+
+    def create_community_event(
+        self,
+        title: str,
+        description: str,
+        location: str,
+        event_date: datetime,
+        organizer: str,
+        access_token: str | None = None,
+    ) -> CommunityEventResponse: ...
+
+    def list_community_contacts(
+        self, access_token: str | None = None
+    ) -> list[CommunityContactResponse]: ...
+
+    def create_community_contact(
+        self,
+        name: str,
+        role_title: str,
+        department: str,
+        phone: str,
+        email: str | None,
+        availability: str,
+        is_emergency: bool,
+        access_token: str | None = None,
+    ) -> CommunityContactResponse: ...
+
 
 class SupabaseRepository:
     """Supabase PostgREST implementation of DataRepository."""
@@ -462,7 +539,7 @@ class SupabaseRepository:
         client = self._client(access_token)
         profile_res = (
             client.table("profiles")
-            .select("id, role, display_name, phone, created_at")
+            .select("id, role, display_name, phone, avatar_url, created_at")
             .eq("id", user_id)
             .limit(1)
             .execute()
@@ -476,7 +553,7 @@ class SupabaseRepository:
         ra_res = (
             client.table("resident_apartments")
             .select(
-                "relationship, active_from, active_to, apartments(id, block, unit_number, status)"
+                "relationship, active_from, active_to, apartments(id, block, unit_number, floor_number, status)"
             )
             .eq("resident_id", user_id)
             .lte("active_from", now_iso)
@@ -498,6 +575,11 @@ class SupabaseRepository:
                     id=str(apt["id"]),
                     block=apt["block"],
                     unit_number=apt["unit_number"],
+                    floor_number=(
+                        int(apt["floor_number"])
+                        if apt.get("floor_number") is not None
+                        else None
+                    ),
                     status=apt["status"],
                     relationship=membership["relationship"],
                 )
@@ -509,6 +591,7 @@ class SupabaseRepository:
             role=UserRole(profile["role"]),
             display_name=profile["display_name"],
             phone=profile.get("phone"),
+            avatar_url=profile.get("avatar_url"),
             created_at=profile["created_at"],
             apartments=apartments,
         )
@@ -519,6 +602,7 @@ class SupabaseRepository:
         email: str | None,
         display_name: str | None,
         phone: str | None,
+        avatar_url: str | None = None,
         access_token: str | None = None,
     ) -> CurrentUserResponse | None:
         updates: dict[str, Any] = {}
@@ -526,6 +610,8 @@ class SupabaseRepository:
             updates["display_name"] = display_name.strip()
         if phone is not None:
             updates["phone"] = phone.strip() or None
+        if avatar_url is not None:
+            updates["avatar_url"] = avatar_url.strip() or None
         if updates:
             self._client(access_token).table("profiles").update(updates).eq(
                 "id", user_id
@@ -539,7 +625,7 @@ class SupabaseRepository:
         if resident_id is None:
             res = (
                 client.table("apartments")
-                .select("id, block, unit_number, status")
+                .select("id, block, unit_number, floor_number, status")
                 .order("block")
                 .order("unit_number")
                 .execute()
@@ -549,7 +635,7 @@ class SupabaseRepository:
         now_iso = datetime.now(timezone.utc).isoformat()
         ra_res = (
             client.table("resident_apartments")
-            .select("active_to, apartments(id, block, unit_number, status)")
+            .select("active_to, apartments(id, block, unit_number, floor_number, status)")
             .eq("resident_id", resident_id)
             .lte("active_from", now_iso)
             .execute()
@@ -594,6 +680,7 @@ class SupabaseRepository:
         category: ComplaintCategory,
         description: str,
         priority: ComplaintPriority,
+        image_urls: list[str] | None = None,
         access_token: str | None = None,
     ) -> ComplaintResponse:
         client = self._client(access_token)
@@ -607,6 +694,7 @@ class SupabaseRepository:
                     "description": description,
                     "priority": priority.value,
                     "status": ComplaintStatus.SUBMITTED.value,
+                    "image_urls": image_urls or [],
                 }
             )
             .execute()
@@ -1592,3 +1680,175 @@ class SupabaseRepository:
             },
             on_conflict="idempotency_key",
         ).execute()
+
+    def list_family_members(
+        self, resident_id: str, access_token: str | None = None
+    ) -> list[FamilyMemberResponse]:
+        res = (
+            self._client(access_token)
+            .table("family_members")
+            .select("*")
+            .eq("resident_id", resident_id)
+            .order("created_at")
+            .execute()
+        )
+        return [map_family_member(r) for r in (res.data or [])]
+
+    def create_family_member(
+        self,
+        resident_id: str,
+        apartment_id: str | None,
+        full_name: str,
+        relationship: FamilyRelationship,
+        age: int | None,
+        phone: str | None,
+        access_token: str | None = None,
+    ) -> FamilyMemberResponse:
+        res = (
+            self._client(access_token)
+            .table("family_members")
+            .insert(
+                {
+                    "resident_id": resident_id,
+                    "apartment_id": apartment_id,
+                    "full_name": full_name,
+                    "relationship": relationship.value,
+                    "age": age,
+                    "phone": phone,
+                }
+            )
+            .execute()
+        )
+        return map_family_member(res.data[0])
+
+    def delete_family_member(
+        self, member_id: str, resident_id: str, access_token: str | None = None
+    ) -> bool:
+        res = (
+            self._client(access_token)
+            .table("family_members")
+            .delete()
+            .eq("id", member_id)
+            .eq("resident_id", resident_id)
+            .execute()
+        )
+        return bool(res.data)
+
+    def list_community_notices(
+        self, access_token: str | None = None
+    ) -> list[CommunityNoticeResponse]:
+        res = (
+            self._client(access_token)
+            .table("community_notices")
+            .select("*")
+            .order("pinned", desc=True)
+            .order("created_at", desc=True)
+            .limit(30)
+            .execute()
+        )
+        return [map_community_notice(r) for r in (res.data or [])]
+
+    def create_community_notice(
+        self,
+        title: str,
+        content: str,
+        category: NoticeCategory,
+        pinned: bool,
+        published_by: str,
+        access_token: str | None = None,
+    ) -> CommunityNoticeResponse:
+        res = (
+            self._client(access_token)
+            .table("community_notices")
+            .insert(
+                {
+                    "title": title,
+                    "content": content,
+                    "category": category.value,
+                    "pinned": pinned,
+                    "published_by": published_by,
+                }
+            )
+            .execute()
+        )
+        return map_community_notice(res.data[0])
+
+    def list_community_events(
+        self, access_token: str | None = None
+    ) -> list[CommunityEventResponse]:
+        res = (
+            self._client(access_token)
+            .table("community_events")
+            .select("*")
+            .order("event_date")
+            .limit(30)
+            .execute()
+        )
+        return [map_community_event(r) for r in (res.data or [])]
+
+    def create_community_event(
+        self,
+        title: str,
+        description: str,
+        location: str,
+        event_date: datetime,
+        organizer: str,
+        access_token: str | None = None,
+    ) -> CommunityEventResponse:
+        res = (
+            self._client(access_token)
+            .table("community_events")
+            .insert(
+                {
+                    "title": title,
+                    "description": description,
+                    "location": location,
+                    "event_date": event_date.isoformat(),
+                    "organizer": organizer,
+                }
+            )
+            .execute()
+        )
+        return map_community_event(res.data[0])
+
+    def list_community_contacts(
+        self, access_token: str | None = None
+    ) -> list[CommunityContactResponse]:
+        res = (
+            self._client(access_token)
+            .table("community_contacts")
+            .select("*")
+            .order("is_emergency", desc=True)
+            .order("department")
+            .execute()
+        )
+        return [map_community_contact(r) for r in (res.data or [])]
+
+    def create_community_contact(
+        self,
+        name: str,
+        role_title: str,
+        department: str,
+        phone: str,
+        email: str | None,
+        availability: str,
+        is_emergency: bool,
+        access_token: str | None = None,
+    ) -> CommunityContactResponse:
+        res = (
+            self._client(access_token)
+            .table("community_contacts")
+            .insert(
+                {
+                    "name": name,
+                    "role_title": role_title,
+                    "department": department,
+                    "phone": phone,
+                    "email": email,
+                    "availability": availability,
+                    "is_emergency": is_emergency,
+                }
+            )
+            .execute()
+        )
+        return map_community_contact(res.data[0])

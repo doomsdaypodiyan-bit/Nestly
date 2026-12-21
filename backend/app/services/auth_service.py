@@ -38,6 +38,7 @@ def update_own_profile(
         email=actor.email,
         display_name=payload.display_name,
         phone=payload.phone,
+        avatar_url=payload.avatar_url,
         access_token=access_token,
     )
     if updated is None:

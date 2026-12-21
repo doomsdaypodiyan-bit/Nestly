@@ -27,6 +27,14 @@ from app.schemas.platform import (
     AuditLogResponse,
     NotificationResponse,
 )
+from app.schemas.resident import (
+    CommunityContactResponse,
+    CommunityEventResponse,
+    CommunityNoticeResponse,
+    FamilyMemberResponse,
+    FamilyRelationship,
+    NoticeCategory,
+)
 from app.schemas.visitor import VisitorEntryLogResponse, VisitorResponse, VisitorStatus
 
 
@@ -55,6 +63,7 @@ def map_apartment(row: dict[str, Any]) -> ApartmentRecord:
         id=str(row["id"]),
         block=row["block"],
         unit_number=row["unit_number"],
+        floor_number=int(row["floor_number"]) if row.get("floor_number") is not None else None,
         status=row["status"],
     )
 
@@ -85,6 +94,7 @@ def map_complaint(row: dict[str, Any]) -> ComplaintResponse:
         ),
         ai_reason=row.get("ai_reason"),
         status=ComplaintStatus(row["status"]),
+        image_urls=list(row.get("image_urls") or []),
         resolution_confirmed_by=(
             str(row["resolution_confirmed_by"])
             if row.get("resolution_confirmed_by")
@@ -322,4 +332,59 @@ def map_agent_log(row: dict[str, Any]) -> AgentExecutionSummary:
         error_code=row.get("error_code"),
         started_at=row["started_at"],
         finished_at=row.get("finished_at"),
+    )
+
+
+def map_family_member(row: dict[str, Any]) -> FamilyMemberResponse:
+    """Map a family_members DB row to FamilyMemberResponse."""
+    return FamilyMemberResponse(
+        id=str(row["id"]),
+        resident_id=str(row["resident_id"]),
+        apartment_id=str(row["apartment_id"]) if row.get("apartment_id") else None,
+        full_name=row["full_name"],
+        relationship=FamilyRelationship(row["relationship"]),
+        age=int(row["age"]) if row.get("age") is not None else None,
+        phone=row.get("phone"),
+        created_at=row["created_at"],
+    )
+
+
+def map_community_notice(row: dict[str, Any]) -> CommunityNoticeResponse:
+    """Map a community_notices DB row to CommunityNoticeResponse."""
+    return CommunityNoticeResponse(
+        id=str(row["id"]),
+        title=row["title"],
+        content=row["content"],
+        category=NoticeCategory(row["category"]),
+        pinned=bool(row.get("pinned", False)),
+        published_by=str(row["published_by"]) if row.get("published_by") else None,
+        created_at=row["created_at"],
+    )
+
+
+def map_community_event(row: dict[str, Any]) -> CommunityEventResponse:
+    """Map a community_events DB row to CommunityEventResponse."""
+    return CommunityEventResponse(
+        id=str(row["id"]),
+        title=row["title"],
+        description=row.get("description") or "",
+        location=row["location"],
+        event_date=row["event_date"],
+        organizer=row.get("organizer") or "Community Management",
+        created_at=row["created_at"],
+    )
+
+
+def map_community_contact(row: dict[str, Any]) -> CommunityContactResponse:
+    """Map a community_contacts DB row to CommunityContactResponse."""
+    return CommunityContactResponse(
+        id=str(row["id"]),
+        name=row["name"],
+        role_title=row["role_title"],
+        department=row["department"],
+        phone=row["phone"],
+        email=row.get("email"),
+        availability=row.get("availability") or "24/7",
+        is_emergency=bool(row.get("is_emergency", False)),
+        created_at=row["created_at"],
     )

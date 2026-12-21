@@ -14,6 +14,7 @@ from app.api.routes import (
     health,
     maintenance,
     notifications,
+    resident,
     visitors,
 )
 from app.core.config import get_settings
@@ -115,6 +116,7 @@ def create_app() -> FastAPI:
     app.include_router(facilities.router)
     app.include_router(notifications.router)
     app.include_router(agents.router)
+    app.include_router(resident.router)
 
     return app
 
