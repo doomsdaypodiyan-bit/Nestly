@@ -1136,3 +1136,5 @@ DROP POLICY IF EXISTS "group_campaign_participants_insert_own" ON public.group_p
 CREATE POLICY "group_campaign_participants_insert_own"
     ON public.group_purchase_participants FOR INSERT TO authenticated
     WITH CHECK (resident_id = auth.uid());
+
+NOTIFY pgrst, 'reload schema';
