@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Nestly — Smart Residential Community Management & Concierge Platform
 
 Nestly is a role-based residential community web platform powered by a central **Community Orchestrator** and four specialist agents (Maintenance, Visitor & Security, Grocery Procurement, and Facility Booking).  
@@ -147,3 +148,7 @@ cd frontend
 npm run lint
 npm run build
 ```
+=======
+# project-X
+residential agent
+>>>>>>> 5b7ae9f196e2b4849fd5c84f36a7b4206a33b9a7
