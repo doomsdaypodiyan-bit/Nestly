@@ -1,7 +1,8 @@
 """Repository protocol and Supabase PostgREST implementation."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Protocol
+from uuid import uuid4
 from fastapi import status
 
 from app.core.config import Settings
@@ -11,6 +12,7 @@ from app.database.mappers import (
     map_apartment,
     map_audit_log,
     map_booking,
+    map_cart_item,
     map_community_contact,
     map_community_event,
     map_community_notice,
@@ -18,7 +20,11 @@ from app.database.mappers import (
     map_delivery,
     map_facility,
     map_family_member,
+    map_grocery_category,
+    map_grocery_order,
+    map_grocery_product,
     map_grocery_request,
+    map_group_campaign,
     map_group_order,
     map_notification,
     map_security_alert,
@@ -53,6 +59,18 @@ from app.schemas.grocery import (
     ParticipantApprovalDecision,
     VendorQuoteResponse,
     VendorResponse,
+)
+from app.schemas.grocery_marketplace import (
+    CampaignStatus,
+    CartItemResponse,
+    FulfillmentType,
+    GroceryCategoryResponse,
+    GroceryOrderResponse,
+    GroceryProductCreate,
+    GroceryProductResponse,
+    GroceryProductUpdate,
+    GroupCampaignResponse,
+    MarketplaceOrderStatus,
 )
 from app.schemas.platform import (
     AgentExecutionSummary,
@@ -639,6 +657,128 @@ class DataRepository(Protocol):
         resolved_by: str | None,
         access_token: str | None = None,
     ) -> SecurityAlertResponse | None: ...
+
+    def list_resident_ids(self, access_token: str | None = None) -> list[str]: ...
+
+    def list_grocery_categories(
+        self, access_token: str | None = None
+    ) -> list[GroceryCategoryResponse]: ...
+
+    def get_grocery_category_by_id(
+        self, category_id: str, access_token: str | None = None
+    ) -> GroceryCategoryResponse | None: ...
+
+    def list_grocery_products(
+        self,
+        category_id: str | None = None,
+        include_inactive: bool = False,
+        access_token: str | None = None,
+    ) -> list[GroceryProductResponse]: ...
+
+    def get_grocery_product_by_id(
+        self, product_id: str, access_token: str | None = None
+    ) -> GroceryProductResponse | None: ...
+
+    def create_grocery_product(
+        self, payload: GroceryProductCreate, access_token: str | None = None
+    ) -> GroceryProductResponse: ...
+
+    def update_grocery_product(
+        self, product_id: str, payload: GroceryProductUpdate, access_token: str | None = None
+    ) -> GroceryProductResponse | None: ...
+
+    def list_cart_items(
+        self, resident_id: str, access_token: str | None = None
+    ) -> list[CartItemResponse]: ...
+
+    def upsert_cart_item(
+        self, resident_id: str, product_id: str, quantity: float, access_token: str | None = None
+    ) -> CartItemResponse: ...
+
+    def remove_cart_item(
+        self, resident_id: str, product_id: str, access_token: str | None = None
+    ) -> bool: ...
+
+    def clear_cart(self, resident_id: str, access_token: str | None = None) -> None: ...
+
+    def create_grocery_order(
+        self,
+        resident_id: str,
+        apartment_id: str,
+        fulfillment_type: FulfillmentType,
+        subtotal: float,
+        delivery_charge: float,
+        total_price: float,
+        notes: str | None,
+        items: list[dict[str, Any]],
+        access_token: str | None = None,
+    ) -> GroceryOrderResponse: ...
+
+    def list_grocery_orders(
+        self, resident_id: str | None = None, access_token: str | None = None
+    ) -> list[GroceryOrderResponse]: ...
+
+    def get_grocery_order_by_id(
+        self, order_id: str, access_token: str | None = None
+    ) -> GroceryOrderResponse | None: ...
+
+    def update_grocery_order_status(
+        self,
+        order_id: str,
+        new_status: MarketplaceOrderStatus,
+        access_token: str | None = None,
+    ) -> GroceryOrderResponse | None: ...
+
+    def adjust_product_stock(
+        self, product_id: str, delta: float, access_token: str | None = None
+    ) -> None: ...
+
+    def create_group_campaign(
+        self,
+        product_id: str,
+        title: str,
+        target_quantity: float,
+        unit: str,
+        unit_price: float,
+        bulk_unit_price: float,
+        expires_in_hours: int,
+        recommended_by_ai: bool,
+        ai_rationale: str | None,
+        product_name: str,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse: ...
+
+    def list_group_campaigns(
+        self, access_token: str | None = None
+    ) -> list[GroupCampaignResponse]: ...
+
+    def get_group_campaign_by_id(
+        self, campaign_id: str, access_token: str | None = None
+    ) -> GroupCampaignResponse | None: ...
+
+    def join_group_campaign(
+        self,
+        campaign_id: str,
+        resident_id: str,
+        quantity: float,
+        estimated_cost: float,
+        new_status: CampaignStatus,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse: ...
+
+    def approve_group_campaign(
+        self,
+        campaign_id: str,
+        approved_by: str,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse | None: ...
+
+    def update_group_campaign_status(
+        self,
+        campaign_id: str,
+        new_status: CampaignStatus,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse | None: ...
 
 
 class SupabaseRepository:
@@ -2234,3 +2374,444 @@ class SupabaseRepository:
             "id", alert_id
         ).execute()
         return self.get_security_alert_by_id(alert_id, access_token)
+
+    def list_resident_ids(self, access_token: str | None = None) -> list[str]:
+        res = (
+            self._client(access_token)
+            .table("profiles")
+            .select("id")
+            .eq("role", UserRole.RESIDENT.value)
+            .execute()
+        )
+        return [str(r["id"]) for r in (res.data or [])]
+
+    def list_grocery_categories(
+        self, access_token: str | None = None
+    ) -> list[GroceryCategoryResponse]:
+        res = (
+            self._client(access_token)
+            .table("grocery_categories")
+            .select("*")
+            .order("sort_order")
+            .execute()
+        )
+        return [map_grocery_category(r) for r in (res.data or [])]
+
+    def get_grocery_category_by_id(
+        self, category_id: str, access_token: str | None = None
+    ) -> GroceryCategoryResponse | None:
+        res = (
+            self._client(access_token)
+            .table("grocery_categories")
+            .select("*")
+            .eq("id", category_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_grocery_category(rows[0]) if rows else None
+
+    def list_grocery_products(
+        self,
+        category_id: str | None = None,
+        include_inactive: bool = False,
+        access_token: str | None = None,
+    ) -> list[GroceryProductResponse]:
+        q = (
+            self._client(access_token)
+            .table("grocery_products")
+            .select("*, grocery_categories(slug, name), inventory(stock_quantity, reserved_quantity)")
+        )
+        if category_id:
+            q = q.eq("category_id", category_id)
+        if not include_inactive:
+            q = q.eq("active", True)
+        res = q.order("name").execute()
+        return [map_grocery_product(r) for r in (res.data or [])]
+
+    def get_grocery_product_by_id(
+        self, product_id: str, access_token: str | None = None
+    ) -> GroceryProductResponse | None:
+        res = (
+            self._client(access_token)
+            .table("grocery_products")
+            .select("*, grocery_categories(slug, name), inventory(stock_quantity, reserved_quantity)")
+            .eq("id", product_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_grocery_product(rows[0]) if rows else None
+
+    def create_grocery_product(
+        self, payload: GroceryProductCreate, access_token: str | None = None
+    ) -> GroceryProductResponse:
+        client = self._client(access_token)
+        res = (
+            client.table("grocery_products")
+            .insert(
+                {
+                    "category_id": str(payload.category_id),
+                    "name": payload.name,
+                    "description": payload.description,
+                    "unit": payload.unit,
+                    "price": payload.price,
+                    "bulk_price": payload.bulk_price,
+                    "min_bulk_quantity": payload.min_bulk_quantity,
+                    "image_url": payload.image_url,
+                    "active": payload.active,
+                }
+            )
+            .execute()
+        )
+        product_id = str(res.data[0]["id"])
+        client.table("inventory").upsert(
+            {
+                "product_id": product_id,
+                "stock_quantity": payload.stock_quantity,
+                "reserved_quantity": 0,
+            }
+        ).execute()
+        created = self.get_grocery_product_by_id(product_id, access_token)
+        assert created is not None
+        return created
+
+    def update_grocery_product(
+        self, product_id: str, payload: GroceryProductUpdate, access_token: str | None = None
+    ) -> GroceryProductResponse | None:
+        client = self._client(access_token)
+        existing = self.get_grocery_product_by_id(product_id, access_token)
+        if not existing:
+            return None
+        updates: dict[str, Any] = {}
+        for field in (
+            "name",
+            "description",
+            "unit",
+            "price",
+            "bulk_price",
+            "min_bulk_quantity",
+            "image_url",
+            "active",
+        ):
+            val = getattr(payload, field)
+            if val is not None:
+                updates[field] = val
+        if updates:
+            client.table("grocery_products").update(updates).eq("id", product_id).execute()
+        if payload.stock_quantity is not None:
+            client.table("inventory").upsert(
+                {
+                    "product_id": product_id,
+                    "stock_quantity": payload.stock_quantity,
+                }
+            ).execute()
+        return self.get_grocery_product_by_id(product_id, access_token)
+
+    def list_cart_items(
+        self, resident_id: str, access_token: str | None = None
+    ) -> list[CartItemResponse]:
+        res = (
+            self._client(access_token)
+            .table("shopping_carts")
+            .select(
+                "id, resident_id, product_id, quantity, grocery_products(id, name, unit, price, image_url, inventory(stock_quantity))"
+            )
+            .eq("resident_id", resident_id)
+            .order("updated_at", desc=True)
+            .execute()
+        )
+        return [map_cart_item(r) for r in (res.data or [])]
+
+    def upsert_cart_item(
+        self, resident_id: str, product_id: str, quantity: float, access_token: str | None = None
+    ) -> CartItemResponse:
+        client = self._client(access_token)
+        client.table("shopping_carts").upsert(
+            {
+                "resident_id": resident_id,
+                "product_id": product_id,
+                "quantity": quantity,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+            on_conflict="resident_id,product_id",
+        ).execute()
+        items = self.list_cart_items(resident_id, access_token)
+        for item in items:
+            if item.product_id == product_id:
+                return item
+        raise ApiError(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to persist shopping cart item.",
+            error_code="CART_PERSIST_FAILED",
+        )
+
+    def remove_cart_item(
+        self, resident_id: str, product_id: str, access_token: str | None = None
+    ) -> bool:
+        res = (
+            self._client(access_token)
+            .table("shopping_carts")
+            .delete()
+            .eq("resident_id", resident_id)
+            .eq("product_id", product_id)
+            .execute()
+        )
+        return bool(res.data)
+
+    def clear_cart(self, resident_id: str, access_token: str | None = None) -> None:
+        self._client(access_token).table("shopping_carts").delete().eq(
+            "resident_id", resident_id
+        ).execute()
+
+    def create_grocery_order(
+        self,
+        resident_id: str,
+        apartment_id: str,
+        fulfillment_type: FulfillmentType,
+        subtotal: float,
+        delivery_charge: float,
+        total_price: float,
+        notes: str | None,
+        items: list[dict[str, Any]],
+        access_token: str | None = None,
+    ) -> GroceryOrderResponse:
+        client = self._client(access_token)
+        order_ref = f"GRO-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid4().hex[:4].upper()}"
+        order_res = (
+            client.table("grocery_orders")
+            .insert(
+                {
+                    "order_reference": order_ref,
+                    "resident_id": resident_id,
+                    "apartment_id": apartment_id,
+                    "fulfillment_type": fulfillment_type.value,
+                    "subtotal": subtotal,
+                    "delivery_charge": delivery_charge,
+                    "total_price": total_price,
+                    "status": MarketplaceOrderStatus.ORDER_PLACED.value,
+                    "notes": notes,
+                }
+            )
+            .execute()
+        )
+        order_id = str(order_res.data[0]["id"])
+        line_rows = [
+            {
+                "order_id": order_id,
+                "product_id": str(it["product_id"]),
+                "product_name": it["product_name"],
+                "unit": it["unit"],
+                "quantity": it["quantity"],
+                "unit_price": it["unit_price"],
+                "line_total": it["line_total"],
+            }
+            for it in items
+        ]
+        if line_rows:
+            client.table("grocery_order_items").insert(line_rows).execute()
+        created = self.get_grocery_order_by_id(order_id, access_token)
+        assert created is not None
+        return created
+
+    def list_grocery_orders(
+        self, resident_id: str | None = None, access_token: str | None = None
+    ) -> list[GroceryOrderResponse]:
+        q = (
+            self._client(access_token)
+            .table("grocery_orders")
+            .select("*, apartments(block, unit_number), grocery_order_items(*)")
+        )
+        if resident_id:
+            q = q.eq("resident_id", resident_id)
+        res = q.order("created_at", desc=True).limit(100).execute()
+        return [map_grocery_order(r) for r in (res.data or [])]
+
+    def get_grocery_order_by_id(
+        self, order_id: str, access_token: str | None = None
+    ) -> GroceryOrderResponse | None:
+        res = (
+            self._client(access_token)
+            .table("grocery_orders")
+            .select("*, apartments(block, unit_number), grocery_order_items(*)")
+            .eq("id", order_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_grocery_order(rows[0]) if rows else None
+
+    def update_grocery_order_status(
+        self,
+        order_id: str,
+        new_status: MarketplaceOrderStatus,
+        access_token: str | None = None,
+    ) -> GroceryOrderResponse | None:
+        self._client(access_token).table("grocery_orders").update(
+            {"status": new_status.value}
+        ).eq("id", order_id).execute()
+        return self.get_grocery_order_by_id(order_id, access_token)
+
+    def adjust_product_stock(
+        self, product_id: str, delta: float, access_token: str | None = None
+    ) -> None:
+        client = self._client(access_token)
+        inv_res = (
+            client.table("inventory")
+            .select("stock_quantity")
+            .eq("product_id", product_id)
+            .limit(1)
+            .execute()
+        )
+        current = float(inv_res.data[0]["stock_quantity"]) if inv_res.data else 0.0
+        updated = max(0.0, round(current + delta, 2))
+        client.table("inventory").upsert(
+            {"product_id": product_id, "stock_quantity": updated}
+        ).execute()
+
+    def create_group_campaign(
+        self,
+        product_id: str,
+        title: str,
+        target_quantity: float,
+        unit: str,
+        unit_price: float,
+        bulk_unit_price: float,
+        expires_in_hours: int,
+        recommended_by_ai: bool,
+        ai_rationale: str | None,
+        product_name: str,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse:
+        client = self._client(access_token)
+        ref = f"GRP-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid4().hex[:4].upper()}"
+        expires_at = (datetime.now(timezone.utc) + timedelta(hours=expires_in_hours)).isoformat()
+        res = (
+            client.table("group_purchase_campaigns")
+            .insert(
+                {
+                    "campaign_reference": ref,
+                    "product_id": product_id,
+                    "title": title,
+                    "target_quantity": target_quantity,
+                    "current_quantity": 0,
+                    "unit": unit,
+                    "unit_price": unit_price,
+                    "bulk_unit_price": bulk_unit_price,
+                    "status": CampaignStatus.OPEN.value,
+                    "recommended_by_ai": recommended_by_ai,
+                    "ai_rationale": ai_rationale,
+                    "expires_at": expires_at,
+                }
+            )
+            .execute()
+        )
+        campaign_id = str(res.data[0]["id"])
+        client.table("group_purchase_items").insert(
+            {
+                "campaign_id": campaign_id,
+                "product_id": product_id,
+                "product_name": product_name,
+                "quantity": target_quantity,
+                "unit": unit,
+                "bulk_unit_price": bulk_unit_price,
+            }
+        ).execute()
+        created = self.get_group_campaign_by_id(campaign_id, access_token)
+        assert created is not None
+        return created
+
+    def list_group_campaigns(
+        self, access_token: str | None = None
+    ) -> list[GroupCampaignResponse]:
+        res = (
+            self._client(access_token)
+            .table("group_purchase_campaigns")
+            .select("*, grocery_products(name), group_purchase_participants(*)")
+            .order("created_at", desc=True)
+            .limit(80)
+            .execute()
+        )
+        return [map_group_campaign(r) for r in (res.data or [])]
+
+    def get_group_campaign_by_id(
+        self, campaign_id: str, access_token: str | None = None
+    ) -> GroupCampaignResponse | None:
+        res = (
+            self._client(access_token)
+            .table("group_purchase_campaigns")
+            .select("*, grocery_products(name), group_purchase_participants(*)")
+            .eq("id", campaign_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_group_campaign(rows[0]) if rows else None
+
+    def join_group_campaign(
+        self,
+        campaign_id: str,
+        resident_id: str,
+        quantity: float,
+        estimated_cost: float,
+        new_status: CampaignStatus,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse:
+        client = self._client(access_token)
+        client.table("group_purchase_participants").upsert(
+            {
+                "campaign_id": campaign_id,
+                "resident_id": resident_id,
+                "quantity": quantity,
+                "estimated_cost": estimated_cost,
+                "approval_status": "approved",
+            },
+            on_conflict="campaign_id,resident_id",
+        ).execute()
+        part_res = (
+            client.table("group_purchase_participants")
+            .select("quantity")
+            .eq("campaign_id", campaign_id)
+            .execute()
+        )
+        total_qty = round(sum(float(p["quantity"]) for p in (part_res.data or [])), 2)
+        camp = self.get_group_campaign_by_id(campaign_id, access_token)
+        target = camp.target_quantity if camp else total_qty
+        resolved_status = new_status.value
+        if resolved_status == CampaignStatus.OPEN.value and total_qty >= target:
+            resolved_status = CampaignStatus.TARGET_REACHED.value
+        client.table("group_purchase_campaigns").update(
+            {
+                "current_quantity": total_qty,
+                "status": resolved_status,
+            }
+        ).eq("id", campaign_id).execute()
+        updated = self.get_group_campaign_by_id(campaign_id, access_token)
+        assert updated is not None
+        return updated
+
+    def approve_group_campaign(
+        self,
+        campaign_id: str,
+        approved_by: str,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse | None:
+        self._client(access_token).table("group_purchase_campaigns").update(
+            {
+                "status": CampaignStatus.ADMIN_APPROVED.value,
+                "approved_by": approved_by,
+                "approved_at": datetime.now(timezone.utc).isoformat(),
+            }
+        ).eq("id", campaign_id).execute()
+        return self.get_group_campaign_by_id(campaign_id, access_token)
+
+    def update_group_campaign_status(
+        self,
+        campaign_id: str,
+        new_status: CampaignStatus,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse | None:
+        self._client(access_token).table("group_purchase_campaigns").update(
+            {"status": new_status.value}
+        ).eq("id", campaign_id).execute()
+        return self.get_group_campaign_by_id(campaign_id, access_token)

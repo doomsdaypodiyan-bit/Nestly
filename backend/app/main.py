@@ -11,6 +11,7 @@ from app.api.routes import (
     complaints,
     facilities,
     grocery,
+    grocery_marketplace,
     health,
     maintenance,
     notifications,
@@ -114,6 +115,7 @@ def create_app() -> FastAPI:
     app.include_router(maintenance.router)
     app.include_router(visitors.router)
     app.include_router(grocery.router)
+    app.include_router(grocery_marketplace.router)
     app.include_router(facilities.router)
     app.include_router(notifications.router)
     app.include_router(agents.router)

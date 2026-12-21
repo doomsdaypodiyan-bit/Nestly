@@ -39,6 +39,20 @@ from app.schemas.grocery import (
     VendorQuoteResponse,
     VendorResponse,
 )
+from app.schemas.grocery_marketplace import (
+    CampaignStatus,
+    CartItemResponse,
+    FulfillmentType,
+    GroceryCategoryResponse,
+    GroceryOrderItemResponse,
+    GroceryOrderResponse,
+    GroceryProductCreate,
+    GroceryProductResponse,
+    GroceryProductUpdate,
+    GroupCampaignParticipantResponse,
+    GroupCampaignResponse,
+    MarketplaceOrderStatus,
+)
 from app.schemas.platform import (
     AgentExecutionSummary,
     AuditLogResponse,
@@ -81,6 +95,10 @@ VENDOR_1_ID = "33333333-3333-4333-8333-333333333101"
 VENDOR_2_ID = "33333333-3333-4333-8333-333333333102"
 FACILITY_TENNIS_ID = "22222222-2222-4222-8222-222222222102"
 GROUP_ORDER_1_ID = "44444444-4444-4444-8444-444444444101"
+CAT_PRODUCE_ID = "55555555-5555-4555-8555-555555555101"
+CAT_BAKERY_ID = "55555555-5555-4555-8555-555555555102"
+PROD_TOMATOES_ID = "66666666-6666-4666-8666-666666666101"
+PROD_BREAD_ID = "66666666-6666-4666-8666-666666666102"
 
 
 @dataclass
@@ -111,6 +129,11 @@ class InMemoryTestRepository:
     community_contacts: list[CommunityContactResponse] = field(default_factory=list)
     deliveries: list[DeliveryResponse] = field(default_factory=list)
     security_alerts: list[SecurityAlertResponse] = field(default_factory=list)
+    grocery_categories: list[GroceryCategoryResponse] = field(default_factory=list)
+    grocery_products: list[GroceryProductResponse] = field(default_factory=list)
+    shopping_carts: dict[str, dict[str, float]] = field(default_factory=dict)
+    grocery_orders: list[GroceryOrderResponse] = field(default_factory=list)
+    group_campaigns: list[GroupCampaignResponse] = field(default_factory=list)
 
     def get_user_profile(
         self, user_id: str, email: str | None, access_token: str | None = None
@@ -1227,6 +1250,312 @@ class InMemoryTestRepository:
                 return updated
         return None
 
+    def list_resident_ids(self, access_token: str | None = None) -> list[str]:
+        return [uid for uid, p in self.profiles.items() if p.role == UserRole.RESIDENT]
+
+    def list_grocery_categories(
+        self, access_token: str | None = None
+    ) -> list[GroceryCategoryResponse]:
+        return sorted(self.grocery_categories, key=lambda c: c.sort_order)
+
+    def get_grocery_category_by_id(
+        self, category_id: str, access_token: str | None = None
+    ) -> GroceryCategoryResponse | None:
+        return next((c for c in self.grocery_categories if c.id == category_id), None)
+
+    def list_grocery_products(
+        self,
+        category_id: str | None = None,
+        include_inactive: bool = False,
+        access_token: str | None = None,
+    ) -> list[GroceryProductResponse]:
+        rows = self.grocery_products
+        if category_id:
+            rows = [p for p in rows if p.category_id == category_id]
+        if not include_inactive:
+            rows = [p for p in rows if p.active]
+        return list(rows)
+
+    def get_grocery_product_by_id(
+        self, product_id: str, access_token: str | None = None
+    ) -> GroceryProductResponse | None:
+        return next((p for p in self.grocery_products if p.id == product_id), None)
+
+    def create_grocery_product(
+        self, payload: GroceryProductCreate, access_token: str | None = None
+    ) -> GroceryProductResponse:
+        cat = self.get_grocery_category_by_id(str(payload.category_id))
+        p = GroceryProductResponse(
+            id=str(uuid4()),
+            category_id=str(payload.category_id),
+            category_slug=cat.slug if cat else None,
+            category_name=cat.name if cat else None,
+            name=payload.name,
+            description=payload.description,
+            unit=payload.unit,
+            price=payload.price,
+            bulk_price=payload.bulk_price,
+            min_bulk_quantity=payload.min_bulk_quantity,
+            stock_quantity=payload.stock_quantity,
+            reserved_quantity=0.0,
+            image_url=payload.image_url,
+            active=payload.active,
+        )
+        self.grocery_products.append(p)
+        return p
+
+    def update_grocery_product(
+        self, product_id: str, payload: GroceryProductUpdate, access_token: str | None = None
+    ) -> GroceryProductResponse | None:
+        for idx, p in enumerate(self.grocery_products):
+            if p.id == product_id:
+                updates = payload.model_dump(exclude_none=True)
+                updated = p.model_copy(update=updates)
+                self.grocery_products[idx] = updated
+                return updated
+        return None
+
+    def list_cart_items(
+        self, resident_id: str, access_token: str | None = None
+    ) -> list[CartItemResponse]:
+        bucket = self.shopping_carts.get(resident_id, {})
+        items: list[CartItemResponse] = []
+        for pid, qty in bucket.items():
+            prod = self.get_grocery_product_by_id(pid)
+            if not prod:
+                continue
+            items.append(
+                CartItemResponse(
+                    id=f"cart-{pid[:8]}",
+                    product_id=pid,
+                    product_name=prod.name,
+                    unit=prod.unit,
+                    unit_price=prod.price,
+                    quantity=qty,
+                    line_total=round(qty * prod.price, 2),
+                    stock_quantity=prod.stock_quantity,
+                    image_url=prod.image_url,
+                )
+            )
+        return items
+
+    def upsert_cart_item(
+        self, resident_id: str, product_id: str, quantity: float, access_token: str | None = None
+    ) -> CartItemResponse:
+        bucket = self.shopping_carts.setdefault(resident_id, {})
+        bucket[product_id] = quantity
+        return next(it for it in self.list_cart_items(resident_id) if it.product_id == product_id)
+
+    def remove_cart_item(
+        self, resident_id: str, product_id: str, access_token: str | None = None
+    ) -> bool:
+        bucket = self.shopping_carts.get(resident_id, {})
+        return bucket.pop(product_id, None) is not None
+
+    def clear_cart(self, resident_id: str, access_token: str | None = None) -> None:
+        self.shopping_carts.pop(resident_id, None)
+
+    def create_grocery_order(
+        self,
+        resident_id: str,
+        apartment_id: str,
+        fulfillment_type: FulfillmentType,
+        subtotal: float,
+        delivery_charge: float,
+        total_price: float,
+        notes: str | None,
+        items: list[dict[str, Any]],
+        access_token: str | None = None,
+    ) -> GroceryOrderResponse:
+        apt = self.apartments.get(apartment_id)
+        order = GroceryOrderResponse(
+            id=str(uuid4()),
+            order_reference=f"GRO-TEST-{len(self.grocery_orders) + 1:04d}",
+            resident_id=resident_id,
+            apartment_id=apartment_id,
+            apartment_label=f"Block {apt.block} · {apt.unit_number}" if apt else None,
+            fulfillment_type=fulfillment_type,
+            subtotal=subtotal,
+            delivery_charge=delivery_charge,
+            total_price=total_price,
+            status=MarketplaceOrderStatus.ORDER_PLACED,
+            notes=notes,
+            created_at=datetime.now(timezone.utc),
+            items=[
+                GroceryOrderItemResponse(
+                    id=str(uuid4()),
+                    product_id=str(it["product_id"]),
+                    product_name=it["product_name"],
+                    unit=it["unit"],
+                    quantity=it["quantity"],
+                    unit_price=it["unit_price"],
+                    line_total=it["line_total"],
+                )
+                for it in items
+            ],
+        )
+        self.grocery_orders.insert(0, order)
+        return order
+
+    def list_grocery_orders(
+        self, resident_id: str | None = None, access_token: str | None = None
+    ) -> list[GroceryOrderResponse]:
+        if resident_id:
+            return [o for o in self.grocery_orders if o.resident_id == resident_id]
+        return list(self.grocery_orders)
+
+    def get_grocery_order_by_id(
+        self, order_id: str, access_token: str | None = None
+    ) -> GroceryOrderResponse | None:
+        return next((o for o in self.grocery_orders if o.id == order_id), None)
+
+    def update_grocery_order_status(
+        self,
+        order_id: str,
+        new_status: MarketplaceOrderStatus,
+        access_token: str | None = None,
+    ) -> GroceryOrderResponse | None:
+        for idx, o in enumerate(self.grocery_orders):
+            if o.id == order_id:
+                updated = o.model_copy(update={"status": new_status})
+                self.grocery_orders[idx] = updated
+                return updated
+        return None
+
+    def adjust_product_stock(
+        self, product_id: str, delta: float, access_token: str | None = None
+    ) -> None:
+        for idx, p in enumerate(self.grocery_products):
+            if p.id == product_id:
+                self.grocery_products[idx] = p.model_copy(
+                    update={"stock_quantity": max(0.0, round(p.stock_quantity + delta, 2))}
+                )
+                return
+
+    def create_group_campaign(
+        self,
+        product_id: str,
+        title: str,
+        target_quantity: float,
+        unit: str,
+        unit_price: float,
+        bulk_unit_price: float,
+        expires_in_hours: int,
+        recommended_by_ai: bool,
+        ai_rationale: str | None,
+        product_name: str,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse:
+        now = datetime.now(timezone.utc)
+        savings = (
+            round(((unit_price - bulk_unit_price) / unit_price) * 100.0, 1)
+            if unit_price > 0 and bulk_unit_price <= unit_price
+            else 0.0
+        )
+        c = GroupCampaignResponse(
+            id=str(uuid4()),
+            campaign_reference=f"GRP-TEST-{len(self.group_campaigns) + 1:04d}",
+            product_id=product_id,
+            product_name=product_name,
+            title=title,
+            target_quantity=target_quantity,
+            current_quantity=0.0,
+            progress_percent=0.0,
+            unit=unit,
+            unit_price=unit_price,
+            bulk_unit_price=bulk_unit_price,
+            savings_percent=savings,
+            status=CampaignStatus.OPEN,
+            recommended_by_ai=recommended_by_ai,
+            ai_rationale=ai_rationale,
+            expires_at=now + timedelta(hours=expires_in_hours),
+            created_at=now,
+            participants=[],
+        )
+        self.group_campaigns.insert(0, c)
+        return c
+
+    def list_group_campaigns(
+        self, access_token: str | None = None
+    ) -> list[GroupCampaignResponse]:
+        return list(self.group_campaigns)
+
+    def get_group_campaign_by_id(
+        self, campaign_id: str, access_token: str | None = None
+    ) -> GroupCampaignResponse | None:
+        return next((c for c in self.group_campaigns if c.id == campaign_id), None)
+
+    def join_group_campaign(
+        self,
+        campaign_id: str,
+        resident_id: str,
+        quantity: float,
+        estimated_cost: float,
+        new_status: CampaignStatus,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse:
+        for idx, c in enumerate(self.group_campaigns):
+            if c.id == campaign_id:
+                parts = [p for p in c.participants if p.resident_id != resident_id]
+                parts.append(
+                    GroupCampaignParticipantResponse(
+                        id=str(uuid4()),
+                        resident_id=resident_id,
+                        quantity=quantity,
+                        estimated_cost=estimated_cost,
+                        approval_status="approved",
+                        joined_at=datetime.now(timezone.utc),
+                    )
+                )
+                total_qty = round(sum(p.quantity for p in parts), 2)
+                resolved_status = new_status
+                if resolved_status == CampaignStatus.OPEN and total_qty >= c.target_quantity:
+                    resolved_status = CampaignStatus.TARGET_REACHED
+                progress = min(100.0, round((total_qty / c.target_quantity) * 100.0, 1)) if c.target_quantity > 0 else 0.0
+                updated = c.model_copy(
+                    update={
+                        "participants": parts,
+                        "current_quantity": total_qty,
+                        "progress_percent": progress,
+                        "status": resolved_status,
+                    }
+                )
+                self.group_campaigns[idx] = updated
+                return updated
+        raise ValueError("Campaign not found")
+
+    def approve_group_campaign(
+        self,
+        campaign_id: str,
+        approved_by: str,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse | None:
+        for idx, c in enumerate(self.group_campaigns):
+            if c.id == campaign_id:
+                updated = c.model_copy(
+                    update={
+                        "status": CampaignStatus.ADMIN_APPROVED,
+                        "approved_by": approved_by,
+                        "approved_at": datetime.now(timezone.utc),
+                    }
+                )
+                self.group_campaigns[idx] = updated
+                return updated
+        return None
+
+    def update_group_campaign_status(
+        self,
+        campaign_id: str,
+        new_status: CampaignStatus,
+        access_token: str | None = None,
+    ) -> GroupCampaignResponse | None:
+        for idx, c in enumerate(self.group_campaigns):
+            if c.id == campaign_id:
+                updated = c.model_copy(update={"status": new_status})
+                self.group_campaigns[idx] = updated
+                return updated
+        return None
+
 
 class FakeTokenVerifier:
     """Maps static test tokens to verified user identities."""
@@ -1408,6 +1737,54 @@ def test_repo() -> InMemoryTestRepository:
                 booking_duration_minutes=60,
                 active=True,
             )
+        ],
+        grocery_categories=[
+            GroceryCategoryResponse(
+                id=CAT_PRODUCE_ID,
+                slug="fruits-vegetables",
+                name="Fruits and vegetables",
+                description="Fresh farm produce",
+                sort_order=1,
+            ),
+            GroceryCategoryResponse(
+                id=CAT_BAKERY_ID,
+                slug="bakery",
+                name="Bakery",
+                description="Artisan breads and loaves",
+                sort_order=3,
+            ),
+        ],
+        grocery_products=[
+            GroceryProductResponse(
+                id=PROD_TOMATOES_ID,
+                category_id=CAT_PRODUCE_ID,
+                category_slug="fruits-vegetables",
+                category_name="Fruits and vegetables",
+                name="Organic Tomatoes",
+                description="Vine-ripened farm tomatoes.",
+                unit="kg",
+                price=3.20,
+                bulk_price=2.15,
+                min_bulk_quantity=10.0,
+                stock_quantity=25.0,
+                reserved_quantity=0.0,
+                active=True,
+            ),
+            GroceryProductResponse(
+                id=PROD_BREAD_ID,
+                category_id=CAT_BAKERY_ID,
+                category_slug="bakery",
+                category_name="Bakery",
+                name="Artisan Sourdough Bread",
+                description="Fresh crusty sourdough loaf.",
+                unit="loaf",
+                price=4.20,
+                bulk_price=2.90,
+                min_bulk_quantity=8.0,
+                stock_quantity=15.0,
+                reserved_quantity=0.0,
+                active=True,
+            ),
         ],
     )
 

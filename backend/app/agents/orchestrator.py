@@ -213,9 +213,40 @@ class CommunityOrchestrator:
             return
 
         # Grocery & procurement intent
-        if any(w in text for w in ("grocery", "vendor", "quote", "tomato", "rice", "milk", "procurement", "group order")):
+        if any(
+            w in text
+            for w in (
+                "grocery",
+                "vendor",
+                "quote",
+                "tomato",
+                "rice",
+                "milk",
+                "bread",
+                "bakery",
+                "procurement",
+                "group order",
+                "group buy",
+                "group purchase",
+                "bulk",
+                "demand",
+            )
+        ):
             state.domain = "procurement"
             state.specialist_agent = "procurement_agent"
+            if any(w in text for w in ("analyze", "demand", "recommend", "bulk")):
+                state.intent = "analyze_grocery_demand"
+                state.plan = [
+                    {"tool": "analyze_grocery_demand", "args": {}},
+                    {"tool": "calculate_group_quantity", "args": {}},
+                ]
+                return
+            if "join" in text and any(w in text for w in ("group", "campaign", "bulk")):
+                qty_match = re.search(r"(\d+(?:\.\d+)?)", text)
+                qty = float(qty_match.group(1)) if qty_match else 1.0
+                state.intent = "join_group_purchase"
+                state.plan = [{"tool": "join_group_purchase", "args": {"quantity": qty}}]
+                return
             if any(w in text for w in ("compare", "vendor", "price", "quote")):
                 state.intent = "compare_vendor_prices"
                 state.plan = [

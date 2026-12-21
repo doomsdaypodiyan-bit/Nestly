@@ -21,10 +21,12 @@ from app.schemas.complaint import (
 )
 from app.schemas.facility import BookingCreate
 from app.schemas.grocery import GroceryRequestCreate, GroupOrderProposeRequest
+from app.schemas.grocery_marketplace import GroupCampaignJoinRequest
 from app.schemas.visitor import VisitorCreate
 from app.services import (
     complaint_service,
     facility_service,
+    grocery_marketplace_service,
     grocery_service,
     maintenance_service,
     visitor_service,
@@ -265,6 +267,33 @@ class ToolRegistry:
                 is_write=True,
                 description="Create a group order proposal requiring resident approvals (admin only).",
                 handler=self._generate_order_summary,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="analyze_grocery_demand",
+                domain="procurement",
+                is_write=False,
+                description="Analyze live community grocery demand & order history for bulk purchase savings.",
+                handler=self._analyze_grocery_demand,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="recommend_group_purchases",
+                domain="procurement",
+                is_write=True,
+                description="Create AI-recommended open group purchase campaigns from verified demand (admin only; never places supplier orders).",
+                handler=self._recommend_group_purchases,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="join_group_purchase",
+                domain="procurement",
+                is_write=True,
+                description="Join an open community group purchase campaign at deterministic bulk pricing.",
+                handler=self._join_group_purchase,
             )
         )
 
@@ -526,6 +555,73 @@ class ToolRegistry:
             message=(
                 f"Created {order.source_type.upper()} group order proposal ({order.id[:8]}) "
                 "pending explicit resident approvals."
+            ),
+        )
+
+    def _analyze_grocery_demand(self, args, actor, settings, repo, access_token) -> ToolResult:
+        analysis = grocery_marketplace_service.analyze_demand_and_recommend(
+            actor=actor,
+            create_recommendations=False,
+            settings=settings,
+            repo=repo,
+            access_token=access_token,
+        )
+        return ToolResult(
+            success=True,
+            data=analysis.model_dump(mode="json"),
+            message=analysis.summary,
+        )
+
+    def _recommend_group_purchases(self, args, actor, settings, repo, access_token) -> ToolResult:
+        analysis = grocery_marketplace_service.analyze_demand_and_recommend(
+            actor=actor,
+            create_recommendations=True,
+            settings=settings,
+            repo=repo,
+            access_token=access_token,
+        )
+        return ToolResult(
+            success=True,
+            data=analysis.model_dump(mode="json"),
+            requires_human_approval=bool(analysis.created_campaign_ids),
+            message=analysis.summary,
+        )
+
+    def _join_group_purchase(self, args, actor, settings, repo, access_token) -> ToolResult:
+        campaigns = grocery_marketplace_service.list_campaigns(repo, access_token)
+        raw_cid = str(args.get("campaign_id") or "")
+        if not raw_cid and campaigns:
+            needle = str(args.get("product") or "").lower()
+            matched = next(
+                (
+                    c
+                    for c in campaigns
+                    if c.status.value in {"open", "target_reached"}
+                    and (not needle or needle in (c.product_name or c.title).lower())
+                ),
+                None,
+            )
+            raw_cid = matched.id if matched else ""
+        if not raw_cid:
+            return ToolResult(
+                success=False,
+                error_code="CAMPAIGN_NOT_FOUND",
+                message="No open group purchase campaign matched.",
+            )
+        qty = float(args.get("quantity", 1.0))
+        updated = grocery_marketplace_service.join_campaign(
+            actor=actor,
+            campaign_id=raw_cid,
+            payload=GroupCampaignJoinRequest(quantity=qty),
+            repo=repo,
+            access_token=access_token,
+        )
+        return ToolResult(
+            success=True,
+            data=updated.model_dump(mode="json"),
+            message=(
+                f"Joined {updated.campaign_reference} ({updated.current_quantity}/{updated.target_quantity} "
+                f"{updated.unit}, status={updated.status.value})."
             ),
         )
 

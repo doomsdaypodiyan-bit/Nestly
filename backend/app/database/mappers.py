@@ -22,6 +22,18 @@ from app.schemas.grocery import (
     VendorQuoteResponse,
     VendorResponse,
 )
+from app.schemas.grocery_marketplace import (
+    CampaignStatus,
+    CartItemResponse,
+    FulfillmentType,
+    GroceryCategoryResponse,
+    GroceryOrderItemResponse,
+    GroceryOrderResponse,
+    GroceryProductResponse,
+    GroupCampaignParticipantResponse,
+    GroupCampaignResponse,
+    MarketplaceOrderStatus,
+)
 from app.schemas.platform import (
     AgentExecutionSummary,
     AuditLogResponse,
@@ -466,4 +478,136 @@ def map_security_alert(row: dict[str, Any]) -> SecurityAlertResponse:
         resolved_by=str(row["resolved_by"]) if row.get("resolved_by") else None,
         created_at=row["created_at"],
         resolved_at=row.get("resolved_at"),
+    )
+
+
+def map_grocery_category(row: dict[str, Any]) -> GroceryCategoryResponse:
+    """Map grocery_categories DB row."""
+    return GroceryCategoryResponse(
+        id=str(row["id"]),
+        slug=row["slug"],
+        name=row["name"],
+        description=row.get("description") or "",
+        sort_order=int(row.get("sort_order") or 0),
+    )
+
+
+def map_grocery_product(row: dict[str, Any]) -> GroceryProductResponse:
+    """Map grocery_products DB row joined with category and inventory."""
+    cat = _first_nested(row.get("grocery_categories"))
+    inv = _first_nested(row.get("inventory"))
+    return GroceryProductResponse(
+        id=str(row["id"]),
+        category_id=str(row["category_id"]),
+        category_slug=(cat or {}).get("slug"),
+        category_name=(cat or {}).get("name"),
+        name=row["name"],
+        description=row.get("description") or "",
+        unit=row["unit"],
+        price=float(row["price"]),
+        bulk_price=float(row["bulk_price"]),
+        min_bulk_quantity=float(row.get("min_bulk_quantity") or 10.0),
+        stock_quantity=float((inv or {}).get("stock_quantity") or 0.0),
+        reserved_quantity=float((inv or {}).get("reserved_quantity") or 0.0),
+        image_url=row.get("image_url"),
+        active=bool(row.get("active", True)),
+    )
+
+
+def map_cart_item(row: dict[str, Any]) -> CartItemResponse:
+    """Map shopping_carts row joined with product & inventory."""
+    prod = _first_nested(row.get("grocery_products")) or {}
+    inv = _first_nested(prod.get("inventory")) or {}
+    qty = float(row["quantity"])
+    price = float(prod.get("price") or 0.0)
+    return CartItemResponse(
+        id=str(row["id"]),
+        product_id=str(row["product_id"]),
+        product_name=prod.get("name") or "Product",
+        unit=prod.get("unit") or "unit",
+        unit_price=price,
+        quantity=qty,
+        line_total=round(qty * price, 2),
+        stock_quantity=float(inv.get("stock_quantity") or 0.0),
+        image_url=prod.get("image_url"),
+    )
+
+
+def map_grocery_order(row: dict[str, Any]) -> GroceryOrderResponse:
+    """Map grocery_orders row with items and apartment."""
+    apt = _first_nested(row.get("apartments"))
+    items = [
+        GroceryOrderItemResponse(
+            id=str(it["id"]),
+            product_id=str(it["product_id"]),
+            product_name=it["product_name"],
+            unit=it["unit"],
+            quantity=float(it["quantity"]),
+            unit_price=float(it["unit_price"]),
+            line_total=float(it["line_total"]),
+        )
+        for it in (row.get("grocery_order_items") or [])
+    ]
+    return GroceryOrderResponse(
+        id=str(row["id"]),
+        order_reference=row["order_reference"],
+        resident_id=str(row["resident_id"]),
+        apartment_id=str(row["apartment_id"]),
+        apartment_label=format_apartment_label(apt),
+        fulfillment_type=FulfillmentType(row.get("fulfillment_type") or "delivery"),
+        subtotal=float(row["subtotal"]),
+        delivery_charge=float(row.get("delivery_charge") or 0.0),
+        total_price=float(row["total_price"]),
+        status=MarketplaceOrderStatus(row.get("status") or "order_placed"),
+        notes=row.get("notes"),
+        created_at=row["created_at"],
+        items=items,
+    )
+
+
+def map_group_campaign(row: dict[str, Any]) -> GroupCampaignResponse:
+    """Map group_purchase_campaigns row with product & participants."""
+    prod = _first_nested(row.get("grocery_products")) or {}
+    target = float(row["target_quantity"])
+    current = float(row.get("current_quantity") or 0.0)
+    unit_price = float(row["unit_price"])
+    bulk_price = float(row["bulk_unit_price"])
+    progress = min(100.0, round((current / target) * 100.0, 1)) if target > 0 else 0.0
+    savings = (
+        round(((unit_price - bulk_price) / unit_price) * 100.0, 1)
+        if unit_price > 0 and bulk_price <= unit_price
+        else 0.0
+    )
+    participants = [
+        GroupCampaignParticipantResponse(
+            id=str(p["id"]),
+            resident_id=str(p["resident_id"]),
+            quantity=float(p["quantity"]),
+            estimated_cost=float(p["estimated_cost"]),
+            approval_status=p.get("approval_status") or "approved",
+            joined_at=p["joined_at"],
+        )
+        for p in (row.get("group_purchase_participants") or [])
+    ]
+    return GroupCampaignResponse(
+        id=str(row["id"]),
+        campaign_reference=row["campaign_reference"],
+        product_id=str(row["product_id"]),
+        product_name=prod.get("name"),
+        title=row["title"],
+        target_quantity=target,
+        current_quantity=current,
+        progress_percent=progress,
+        unit=row["unit"],
+        unit_price=unit_price,
+        bulk_unit_price=bulk_price,
+        savings_percent=savings,
+        status=CampaignStatus(row.get("status") or "open"),
+        recommended_by_ai=bool(row.get("recommended_by_ai", False)),
+        ai_rationale=row.get("ai_rationale"),
+        expires_at=row["expires_at"],
+        approved_by=str(row["approved_by"]) if row.get("approved_by") else None,
+        approved_at=row.get("approved_at"),
+        created_at=row["created_at"],
+        participants=participants,
     )

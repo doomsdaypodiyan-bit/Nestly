@@ -458,7 +458,91 @@ def main() -> int:
     except Exception as exc:
         print(f"Note: Security portal tables skipped or pending migration ({exc}).")
 
-    print("Nestly Week 2 + Resident + Security Portal demo seed complete.")
+    # 8. Seed AI Grocery Marketplace Categories, Products, Inventory & Sample Group Campaign
+    try:
+        categories_seed = [
+            {"slug": "fruits-vegetables", "name": "Fruits and vegetables", "description": "Fresh farm produce & organic greens", "sort_order": 1},
+            {"slug": "dairy", "name": "Dairy products", "description": "Milk, yogurt, butter, and farm eggs", "sort_order": 2},
+            {"slug": "bakery", "name": "Bakery", "description": "Freshly baked sourdough, loaves, and buns", "sort_order": 3},
+            {"slug": "rice-grains", "name": "Rice and grains", "description": "Basmati rice, pulses, oats, and flour", "sort_order": 4},
+            {"slug": "snacks", "name": "Snacks", "description": "Roasted nuts, granola, and wholesome snacks", "sort_order": 5},
+            {"slug": "household", "name": "Household essentials", "description": "Eco cleaners, dish soap, and paper goods", "sort_order": 6},
+            {"slug": "personal-care", "name": "Personal care", "description": "Herbal shampoos, soaps, and daily care", "sort_order": 7},
+        ]
+        for cat in categories_seed:
+            client.table("grocery_categories").upsert(cat, on_conflict="slug").execute()
+        cat_rows = client.table("grocery_categories").select("id, slug").execute().data or []
+        cat_by_slug = {c["slug"]: c["id"] for c in cat_rows}
+
+        products_seed = [
+            ("fruits-vegetables", "Organic Tomatoes", "Vine-ripened chemical-free farm tomatoes.", "kg", 3.20, 2.15, 10, 45, "https://images.unsplash.com/photo-1546094096-0df4bcaaa337?w=400&auto=format&fit=crop&q=80"),
+            ("fruits-vegetables", "Crisp Honeycrisp Apples", "Sweet orchard-picked apples packed fresh.", "kg", 4.50, 3.25, 12, 30, "https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?w=400&auto=format&fit=crop&q=80"),
+            ("dairy", "A2 Organic Whole Milk", "Grass-fed pasteurized whole milk in glass bottle.", "liter", 2.80, 2.05, 15, 40, "https://images.unsplash.com/photo-1550583724-b2692b85b150?w=400&auto=format&fit=crop&q=80"),
+            ("bakery", "Artisan Sourdough Bread", "Slow-fermented crusty bakery loaf baked daily.", "loaf", 4.20, 2.90, 12, 24, "https://images.unsplash.com/photo-1509440159596-0249088772ff?w=400&auto=format&fit=crop&q=80"),
+            ("rice-grains", "Aged Basmati Rice", "Extra-long grain aromatic Himalayan basmati.", "kg", 3.60, 2.45, 25, 80, "https://images.unsplash.com/photo-1586201375761-83865001e31c?w=400&auto=format&fit=crop&q=80"),
+            ("snacks", "Roasted California Almonds", "Lightly salted dry-roasted whole almonds.", "pack", 6.50, 4.80, 10, 28, "https://images.unsplash.com/photo-1508061253366-f7da158b6d46?w=400&auto=format&fit=crop&q=80"),
+            ("household", "Plant-Based Dish Wash Liquid", "Lemon-verbena concentrated gentle dish liquid.", "bottle", 5.20, 3.70, 10, 35, "https://images.unsplash.com/photo-1585421514738-01798e348b17?w=400&auto=format&fit=crop&q=80"),
+            ("personal-care", "Botanical Tea Tree Shampoo", "Sulfate-free daily scalp and hair cleanser.", "bottle", 7.90, 5.60, 8, 22, "https://images.unsplash.com/photo-1556228720-195a672e8a03?w=400&auto=format&fit=crop&q=80"),
+        ]
+        existing_prods = client.table("grocery_products").select("id, name").execute().data or []
+        existing_names = {p["name"] for p in existing_prods}
+        for slug, name, desc, unit, price, bulk_price, min_bulk, stock, img in products_seed:
+            cat_id = cat_by_slug.get(slug)
+            if not cat_id or name in existing_names:
+                continue
+            ins = client.table("grocery_products").insert(
+                {
+                    "category_id": cat_id,
+                    "name": name,
+                    "description": desc,
+                    "unit": unit,
+                    "price": price,
+                    "bulk_price": bulk_price,
+                    "min_bulk_quantity": min_bulk,
+                    "image_url": img,
+                    "active": True,
+                }
+            ).execute()
+            pid = ins.data[0]["id"]
+            client.table("inventory").upsert(
+                {"product_id": pid, "stock_quantity": stock, "reserved_quantity": 0}
+            ).execute()
+
+        existing_campaigns = client.table("group_purchase_campaigns").select("id").limit(1).execute().data or []
+        if not existing_campaigns:
+            all_prods = client.table("grocery_products").select("id, name, unit, price, bulk_price, min_bulk_quantity").execute().data or []
+            bread = next((p for p in all_prods if "Sourdough" in p["name"]), all_prods[0] if all_prods else None)
+            if bread:
+                c_ins = client.table("group_purchase_campaigns").insert(
+                    {
+                        "campaign_reference": "GRP-DEMO-001",
+                        "product_id": bread["id"],
+                        "title": f"Community Bulk Buy: {bread['name']}",
+                        "target_quantity": bread["min_bulk_quantity"],
+                        "current_quantity": 4,
+                        "unit": bread["unit"],
+                        "unit_price": bread["price"],
+                        "bulk_unit_price": bread["bulk_price"],
+                        "status": "open",
+                        "recommended_by_ai": True,
+                        "ai_rationale": "Multiple households requested weekly fresh bread deliveries; bulk bakery lot saves 31%.",
+                        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=36)).isoformat(),
+                    }
+                ).execute()
+                if residents and c_ins.data:
+                    client.table("group_purchase_participants").insert(
+                        {
+                            "campaign_id": c_ins.data[0]["id"],
+                            "resident_id": residents[0]["id"],
+                            "quantity": 4,
+                            "estimated_cost": round(4 * float(bread["bulk_price"]), 2),
+                            "approval_status": "approved",
+                        }
+                    ).execute()
+    except Exception as exc:
+        print(f"Note: Grocery marketplace tables skipped or pending migration ({exc}).")
+
+    print("Nestly Week 2 + Resident + Security + Marketplace demo seed complete.")
     if not admin_users:
         print("Note: Run scripts/seed_demo.py first if admin/security/technician users are missing.")
     return 0

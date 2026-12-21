@@ -630,3 +630,149 @@ export interface DailyVisitorReport {
   by_category: Record<string, number>
   visitors: Visitor[]
 }
+
+export type FulfillmentType = 'delivery' | 'collection'
+export type MarketplaceOrderStatus =
+  | 'order_placed'
+  | 'confirmed'
+  | 'processing'
+  | 'ready_for_delivery'
+  | 'delivered'
+  | 'cancelled'
+
+export type CampaignStatus =
+  | 'open'
+  | 'target_reached'
+  | 'admin_approved'
+  | 'ordered'
+  | 'delivered'
+  | 'cancelled'
+
+export interface GroceryCategory {
+  id: string
+  slug: string
+  name: string
+  description: string
+  sort_order: number
+}
+
+export interface GroceryProduct {
+  id: string
+  category_id: string
+  category_slug: string | null
+  category_name: string | null
+  name: string
+  description: string
+  unit: string
+  price: number
+  bulk_price: number
+  min_bulk_quantity: number
+  stock_quantity: number
+  reserved_quantity: number
+  image_url: string | null
+  active: boolean
+}
+
+export interface CartItem {
+  id: string
+  product_id: string
+  product_name: string
+  unit: string
+  unit_price: number
+  quantity: number
+  line_total: number
+  stock_quantity: number
+  image_url: string | null
+}
+
+export interface ShoppingCart {
+  items: CartItem[]
+  item_count: number
+  subtotal: number
+  delivery_charge: number
+  total_price: number
+}
+
+export interface MarketplaceOrderItem {
+  id: string
+  product_id: string
+  product_name: string
+  unit: string
+  quantity: number
+  unit_price: number
+  line_total: number
+}
+
+export interface MarketplaceOrder {
+  id: string
+  order_reference: string
+  resident_id: string
+  apartment_id: string
+  apartment_label: string | null
+  fulfillment_type: FulfillmentType
+  subtotal: number
+  delivery_charge: number
+  total_price: number
+  status: MarketplaceOrderStatus
+  notes: string | null
+  created_at: string
+  items: MarketplaceOrderItem[]
+}
+
+export interface GroupCampaignParticipant {
+  id: string
+  resident_id: string
+  quantity: number
+  estimated_cost: number
+  approval_status: string
+  joined_at: string
+}
+
+export interface GroupCampaign {
+  id: string
+  campaign_reference: string
+  product_id: string
+  product_name: string | null
+  title: string
+  target_quantity: number
+  current_quantity: number
+  progress_percent: number
+  unit: string
+  unit_price: number
+  bulk_unit_price: number
+  savings_percent: number
+  status: CampaignStatus
+  recommended_by_ai: boolean
+  ai_rationale: string | null
+  expires_at: string
+  approved_by: string | null
+  approved_at: string | null
+  created_at: string
+  participants: GroupCampaignParticipant[]
+}
+
+export interface AIDemandRecommendation {
+  product_id: string | null
+  product_name: string
+  unit: string
+  combined_demand_quantity: number
+  request_count: number
+  unique_residents: number
+  min_bulk_quantity: number | null
+  regular_price: number | null
+  bulk_price: number | null
+  estimated_savings_pct: number
+  meets_bulk_threshold: boolean
+  existing_campaign_id: string | null
+  rationale: string
+}
+
+export interface AIDemandAnalysis {
+  analyzed_at: string
+  total_open_requests: number
+  total_historical_order_lines: number
+  llm_mode: string
+  summary: string
+  recommendations: AIDemandRecommendation[]
+  created_campaign_ids: string[]
+}

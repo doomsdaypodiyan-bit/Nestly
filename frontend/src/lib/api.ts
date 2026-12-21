@@ -43,6 +43,15 @@ import type {
   Technician,
   Vendor,
   VendorComparisonOption,
+  AIDemandAnalysis,
+  CampaignStatus,
+  FulfillmentType,
+  GroceryCategory,
+  GroceryProduct,
+  GroupCampaign,
+  MarketplaceOrder,
+  MarketplaceOrderStatus,
+  ShoppingCart,
   VendorQuote,
   Visitor,
   VisitorCategory,
@@ -631,4 +640,181 @@ export function fetchDailyVisitorReport(
     `/api/security/reports/daily?date=${encodeURIComponent(dateStr)}`,
     accessToken,
   )
+}
+
+export function fetchGroceryCategories(accessToken: string): Promise<GroceryCategory[]> {
+  return requestJson<GroceryCategory[]>('/api/marketplace/categories', accessToken)
+}
+
+export function fetchGroceryProducts(
+  accessToken: string,
+  options?: { category_id?: string; search?: string; include_inactive?: boolean },
+): Promise<GroceryProduct[]> {
+  const qs = new URLSearchParams()
+  if (options?.category_id) qs.set('category_id', options.category_id)
+  if (options?.search) qs.set('search', options.search)
+  if (options?.include_inactive) qs.set('include_inactive', 'true')
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return requestJson<GroceryProduct[]>(`/api/marketplace/products${suffix}`, accessToken)
+}
+
+export function createGroceryProduct(
+  accessToken: string,
+  input: {
+    category_id: string
+    name: string
+    description: string
+    unit: string
+    price: number
+    bulk_price: number
+    min_bulk_quantity: number
+    stock_quantity: number
+    image_url?: string
+  },
+): Promise<GroceryProduct> {
+  return requestJson<GroceryProduct>('/api/marketplace/products', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function updateGroceryProduct(
+  accessToken: string,
+  productId: string,
+  input: {
+    name?: string
+    description?: string
+    price?: number
+    bulk_price?: number
+    min_bulk_quantity?: number
+    stock_quantity?: number
+    active?: boolean
+  },
+): Promise<GroceryProduct> {
+  return requestJson<GroceryProduct>(`/api/marketplace/products/${productId}`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })
+}
+
+export function fetchShoppingCart(accessToken: string): Promise<ShoppingCart> {
+  return requestJson<ShoppingCart>('/api/marketplace/cart', accessToken)
+}
+
+export function addCartItem(
+  accessToken: string,
+  productId: string,
+  quantity: number,
+): Promise<ShoppingCart> {
+  return requestJson<ShoppingCart>('/api/marketplace/cart/items', accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ product_id: productId, quantity }),
+  })
+}
+
+export function updateCartItemQty(
+  accessToken: string,
+  productId: string,
+  quantity: number,
+): Promise<ShoppingCart> {
+  return requestJson<ShoppingCart>(`/api/marketplace/cart/items/${productId}`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify({ quantity }),
+  })
+}
+
+export function removeCartItem(accessToken: string, productId: string): Promise<ShoppingCart> {
+  return requestJson<ShoppingCart>(`/api/marketplace/cart/items/${productId}`, accessToken, {
+    method: 'DELETE',
+  })
+}
+
+export function checkoutMarketplaceOrder(
+  accessToken: string,
+  input: { fulfillment_type: FulfillmentType; apartment_id?: string; notes?: string },
+): Promise<MarketplaceOrder> {
+  return requestJson<MarketplaceOrder>('/api/marketplace/orders', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function fetchMarketplaceOrders(accessToken: string): Promise<MarketplaceOrder[]> {
+  return requestJson<MarketplaceOrder[]>('/api/marketplace/orders', accessToken)
+}
+
+export function updateMarketplaceOrderStatus(
+  accessToken: string,
+  orderId: string,
+  status: MarketplaceOrderStatus,
+): Promise<MarketplaceOrder> {
+  return requestJson<MarketplaceOrder>(`/api/marketplace/orders/${orderId}/status`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  })
+}
+
+export function fetchGroupCampaigns(accessToken: string): Promise<GroupCampaign[]> {
+  return requestJson<GroupCampaign[]>('/api/marketplace/group-campaigns', accessToken)
+}
+
+export function createGroupCampaign(
+  accessToken: string,
+  input: { product_id: string; title?: string; target_quantity?: number; expires_in_hours?: number },
+): Promise<GroupCampaign> {
+  return requestJson<GroupCampaign>('/api/marketplace/group-campaigns', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function joinGroupCampaign(
+  accessToken: string,
+  campaignId: string,
+  quantity: number,
+): Promise<GroupCampaign> {
+  return requestJson<GroupCampaign>(
+    `/api/marketplace/group-campaigns/${campaignId}/join`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({ quantity }),
+    },
+  )
+}
+
+export function approveGroupCampaign(
+  accessToken: string,
+  campaignId: string,
+): Promise<GroupCampaign> {
+  return requestJson<GroupCampaign>(
+    `/api/marketplace/group-campaigns/${campaignId}/approve`,
+    accessToken,
+    { method: 'POST' },
+  )
+}
+
+export function updateGroupCampaignStatus(
+  accessToken: string,
+  campaignId: string,
+  status: CampaignStatus,
+): Promise<GroupCampaign> {
+  return requestJson<GroupCampaign>(
+    `/api/marketplace/group-campaigns/${campaignId}/status`,
+    accessToken,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    },
+  )
+}
+
+export function runAiGroceryAnalysis(
+  accessToken: string,
+  createRecommendations = false,
+): Promise<AIDemandAnalysis> {
+  const qs = createRecommendations ? '?create_recommendations=true' : ''
+  return requestJson<AIDemandAnalysis>(`/api/marketplace/ai-analyze${qs}`, accessToken, {
+    method: 'POST',
+  })
 }
