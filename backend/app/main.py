@@ -45,6 +45,44 @@ def create_app() -> FastAPI:
         else None
     )
 
+    @app.middleware("http")
+    async def error_safety_middleware(request: Request, call_next):
+        """Convert domain and unhandled exceptions inside CORSMiddleware so browsers never see CORS-stripped 500/503s."""
+        try:
+            return await call_next(request)
+        except ApiError as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"detail": exc.detail, "error_code": exc.error_code},
+            )
+        except HTTPException as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"detail": str(exc.detail), "error_code": "HTTP_ERROR"},
+            )
+        except Exception as exc:
+            msg = str(exc)
+            if (
+                "PGRST205" in msg
+                or "42703" in msg
+                or "Could not find the table" in msg
+                or "does not exist" in msg
+            ):
+                return JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    content={
+                        "detail": "Database schema is incomplete. Run supabase/apply_week2_to_week7.sql in Supabase SQL Editor.",
+                        "error_code": "DATABASE_MIGRATION_REQUIRED",
+                    },
+                )
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={
+                    "detail": "An unexpected server error occurred.",
+                    "error_code": "INTERNAL_ERROR",
+                },
+            )
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,

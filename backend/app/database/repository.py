@@ -803,28 +803,52 @@ class SupabaseRepository:
         access_token: str | None = None,
     ) -> CurrentUserResponse | None:
         client = self._client(access_token)
-        profile_res = (
-            client.table("profiles")
-            .select("id, role, display_name, phone, avatar_url, created_at")
-            .eq("id", user_id)
-            .limit(1)
-            .execute()
-        )
+        try:
+            profile_res = (
+                client.table("profiles")
+                .select("id, role, display_name, phone, avatar_url, created_at")
+                .eq("id", user_id)
+                .limit(1)
+                .execute()
+            )
+        except Exception as exc:
+            if "42703" not in str(exc) and "does not exist" not in str(exc):
+                raise
+            profile_res = (
+                client.table("profiles")
+                .select("id, role, display_name, phone, created_at")
+                .eq("id", user_id)
+                .limit(1)
+                .execute()
+            )
         rows = profile_res.data or []
         if not rows:
             return None
         profile = rows[0]
 
         now_iso = datetime.now(timezone.utc).isoformat()
-        ra_res = (
-            client.table("resident_apartments")
-            .select(
-                "relationship, active_from, active_to, apartments(id, block, unit_number, floor_number, status)"
+        try:
+            ra_res = (
+                client.table("resident_apartments")
+                .select(
+                    "relationship, active_from, active_to, apartments(id, block, unit_number, floor_number, status)"
+                )
+                .eq("resident_id", user_id)
+                .lte("active_from", now_iso)
+                .execute()
             )
-            .eq("resident_id", user_id)
-            .lte("active_from", now_iso)
-            .execute()
-        )
+        except Exception as exc:
+            if "42703" not in str(exc) and "does not exist" not in str(exc):
+                raise
+            ra_res = (
+                client.table("resident_apartments")
+                .select(
+                    "relationship, active_from, active_to, apartments(id, block, unit_number, status)"
+                )
+                .eq("resident_id", user_id)
+                .lte("active_from", now_iso)
+                .execute()
+            )
 
         apartments: list[ApartmentSummary] = []
         for membership in ra_res.data or []:
@@ -889,23 +913,45 @@ class SupabaseRepository:
     ) -> list[ApartmentRecord]:
         client = self._client(access_token)
         if resident_id is None:
-            res = (
-                client.table("apartments")
-                .select("id, block, unit_number, floor_number, status")
-                .order("block")
-                .order("unit_number")
-                .execute()
-            )
+            try:
+                res = (
+                    client.table("apartments")
+                    .select("id, block, unit_number, floor_number, status")
+                    .order("block")
+                    .order("unit_number")
+                    .execute()
+                )
+            except Exception as exc:
+                if "42703" not in str(exc) and "does not exist" not in str(exc):
+                    raise
+                res = (
+                    client.table("apartments")
+                    .select("id, block, unit_number, status")
+                    .order("block")
+                    .order("unit_number")
+                    .execute()
+                )
             return [map_apartment(r) for r in (res.data or [])]
 
         now_iso = datetime.now(timezone.utc).isoformat()
-        ra_res = (
-            client.table("resident_apartments")
-            .select("active_to, apartments(id, block, unit_number, floor_number, status)")
-            .eq("resident_id", resident_id)
-            .lte("active_from", now_iso)
-            .execute()
-        )
+        try:
+            ra_res = (
+                client.table("resident_apartments")
+                .select("active_to, apartments(id, block, unit_number, floor_number, status)")
+                .eq("resident_id", resident_id)
+                .lte("active_from", now_iso)
+                .execute()
+            )
+        except Exception as exc:
+            if "42703" not in str(exc) and "does not exist" not in str(exc):
+                raise
+            ra_res = (
+                client.table("resident_apartments")
+                .select("active_to, apartments(id, block, unit_number, status)")
+                .eq("resident_id", resident_id)
+                .lte("active_from", now_iso)
+                .execute()
+            )
         items: list[ApartmentRecord] = []
         for row in ra_res.data or []:
             if row.get("active_to") and str(row["active_to"]) <= now_iso:
