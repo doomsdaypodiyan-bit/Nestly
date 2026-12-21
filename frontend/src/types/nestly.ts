@@ -142,18 +142,44 @@ export interface WorkOrderListResponse {
   offset: number
 }
 
+export type VisitorCategory =
+  | 'guest'
+  | 'delivery'
+  | 'cab'
+  | 'service_provider'
+  | 'other'
+
 export interface Visitor {
   id: string
   host_apartment_id: string
   apartment_label: string | null
   visitor_name: string
+  mobile_number: string | null
+  visitor_category: VisitorCategory
+  resident_name: string | null
   purpose: string
+  vehicle_number: string | null
+  photo_url: string | null
+  entry_reference: string | null
   expected_at: string
   expiry_at: string
   status: VisitorStatus
+  checked_in_at: string | null
+  checked_out_at: string | null
   created_by: string
   created_at: string
   updated_at: string
+}
+
+export interface VisitorEntryLog {
+  id: string
+  visitor_id: string
+  visitor_name: string | null
+  apartment_label: string | null
+  entry_reference: string | null
+  guard_profile_id: string
+  event_type: string
+  event_at: string
 }
 
 export interface VisitorListResponse {
@@ -166,7 +192,12 @@ export interface VisitorListResponse {
 export interface VisitorCreateInput {
   host_apartment_id: string
   visitor_name: string
+  mobile_number?: string
+  visitor_category: VisitorCategory
+  resident_name?: string
   purpose: string
+  vehicle_number?: string
+  photo_url?: string
   expected_at: string
   expiry_at: string
 }
@@ -253,13 +284,29 @@ export interface GroupOrder {
   participants: OrderParticipant[]
 }
 
+export type BookingStatus =
+  | 'pending_approval'
+  | 'confirmed'
+  | 'rejected'
+  | 'cancelled'
+  | 'completed'
+
 export interface Facility {
   id: string
   name: string
+  category: string
   description: string
+  location: string
+  image_urls: string[]
   capacity: number
   opening_hours: Record<string, string>
   booking_duration_minutes: number
+  booking_charge: number
+  booking_rules: string
+  requires_approval: boolean
+  max_advance_days: number
+  min_cancel_hours: number
+  blocked_dates: string[]
   active: boolean
 }
 
@@ -270,8 +317,11 @@ export interface Booking {
   resident_id: string
   start_at: string
   end_at: string
+  participants_count: number
   purpose: string | null
-  status: 'confirmed' | 'cancelled'
+  booking_reference: string | null
+  approval_note: string | null
+  status: BookingStatus
   created_at: string
 }
 
@@ -282,10 +332,34 @@ export interface BookingListResponse {
   offset: number
 }
 
+export interface TimeSlotSummary {
+  start_at: string
+  end_at: string
+  label: string
+  available: boolean
+  status_reason: string | null
+}
+
 export interface FacilityAvailability {
   facility: Facility
   date: string
+  is_blocked_date: boolean
   confirmed_bookings: Booking[]
+  time_slots: TimeSlotSummary[]
+}
+
+export interface WeeklyAvailabilityDay {
+  date: string
+  is_blocked_date: boolean
+  available_slots: number
+  total_slots: number
+  booked_count: number
+}
+
+export interface FacilityWeeklyAvailability {
+  facility: Facility
+  start_date: string
+  days: WeeklyAvailabilityDay[]
 }
 
 export interface AggregatedDemandItem {
@@ -489,4 +563,70 @@ export interface ResidentDashboardSummary {
   complaint_category_breakdown: StatusBreakdownItem[]
   recent_announcements: CommunityNotice[]
   next_booking: Booking | null
+}
+
+export type DeliveryType = 'food' | 'grocery' | 'courier' | 'medicine' | 'other'
+export type DeliveryStatus = 'at_gate' | 'notified' | 'collected' | 'returned'
+
+export interface DeliveryRecord {
+  id: string
+  apartment_id: string
+  apartment_label: string | null
+  resident_name: string | null
+  delivery_type: DeliveryType
+  vendor_or_carrier: string
+  courier_name: string
+  courier_mobile: string | null
+  tracking_reference: string | null
+  notes: string | null
+  status: DeliveryStatus
+  recorded_by: string
+  received_at: string
+  collected_at: string | null
+}
+
+export type AlertType =
+  | 'suspicious_activity'
+  | 'emergency'
+  | 'unauthorized_entry'
+  | 'fire_safety'
+  | 'other'
+export type AlertSeverity = 'low' | 'medium' | 'high' | 'critical'
+export type AlertStatus = 'open' | 'acknowledged' | 'resolved'
+
+export interface SecurityAlert {
+  id: string
+  title: string
+  description: string
+  alert_type: AlertType
+  severity: AlertSeverity
+  location: string
+  status: AlertStatus
+  reported_by: string
+  resolved_by: string | null
+  created_at: string
+  resolved_at: string | null
+}
+
+export interface SecurityDashboardSummary {
+  total_visitors_today: number
+  currently_inside_visitors: number
+  expected_visitors: number
+  pending_visitor_approvals: number
+  delivery_entries_today: number
+  active_deliveries_at_gate: number
+  open_security_alerts: number
+  recent_gate_activities: VisitorEntryLog[]
+}
+
+export interface DailyVisitorReport {
+  report_date: string
+  total_visitors: number
+  checked_in_count: number
+  checked_out_count: number
+  pending_count: number
+  approved_count: number
+  rejected_count: number
+  by_category: Record<string, number>
+  visitors: Visitor[]
 }

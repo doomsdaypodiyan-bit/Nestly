@@ -1,5 +1,6 @@
 """Visitor registration, resident approval, and security gate routes."""
 
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
@@ -11,6 +12,7 @@ from app.schemas.auth import CurrentUserResponse
 from app.schemas.common import ErrorResponse
 from app.schemas.visitor import (
     VisitorApprovalRequest,
+    VisitorCategory,
     VisitorCreate,
     VisitorEntryLogResponse,
     VisitorListResponse,
@@ -55,7 +57,10 @@ def list_visitors(
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     visitor_status: VisitorStatus | None = Query(default=None, alias="status"),
-    limit: int = Query(default=20, ge=1, le=100),
+    category: VisitorCategory | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=120),
+    target_date: date | None = Query(default=None, alias="date"),
+    limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> VisitorListResponse:
     """Residents see only their own apartment's visitors; security/admin see all."""
@@ -63,8 +68,32 @@ def list_visitors(
         actor=current_user,
         repo=repo,
         visitor_status=visitor_status,
+        visitor_category=category,
+        search_query=q,
+        target_date=target_date,
         limit=limit,
         offset=offset,
+        access_token=identity.access_token,
+    )
+
+
+@router.get(
+    "/logs",
+    response_model=list[VisitorEntryLogResponse],
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+    summary="List recent gate entry/exit logs (security and admin only)",
+)
+def list_gate_logs(
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+    limit: int = Query(default=30, ge=1, le=100),
+) -> list[VisitorEntryLogResponse]:
+    """Return recent security gate entry and exit events."""
+    return visitor_service.list_gate_logs(
+        actor=current_user,
+        repo=repo,
+        limit=limit,
         access_token=identity.access_token,
     )
 

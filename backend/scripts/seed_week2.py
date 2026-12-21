@@ -39,28 +39,106 @@ def main() -> int:
         {
             "id": "22222222-2222-4222-8222-222222222101",
             "name": "Clubhouse Multi-Purpose Hall",
+            "category": "hall",
             "description": "Air-conditioned community hall for gatherings, workshops, and resident events.",
+            "location": "Central Clubhouse · Ground Floor",
             "capacity": 40,
             "opening_hours": {"open": "08:00", "close": "22:00"},
             "booking_duration_minutes": 120,
+            "booking_charge": 50.00,
+            "booking_rules": "Requires admin approval. No amplified music after 21:30. Leave hall tidy.",
+            "requires_approval": True,
+            "min_cancel_hours": 4,
             "active": True,
         },
         {
             "id": "22222222-2222-4222-8222-222222222102",
             "name": "Rooftop Tennis Court",
+            "category": "sports",
             "description": "Floodlit synthetic court for singles or doubles play.",
+            "location": "Block A Rooftop Deck",
             "capacity": 4,
             "opening_hours": {"open": "06:00", "close": "21:00"},
             "booking_duration_minutes": 60,
+            "booking_charge": 0.00,
+            "booking_rules": "Non-marking court shoes mandatory. Max 1 consecutive slot per resident.",
+            "requires_approval": False,
+            "min_cancel_hours": 2,
             "active": True,
         },
         {
             "id": "22222222-2222-4222-8222-222222222103",
             "name": "Quiet Co-Working Pod A",
+            "category": "coworking",
             "description": "Private 6-seat study and video-conferencing pod with high-speed Wi-Fi.",
+            "location": "Clubhouse Mezzanine · Wing B",
             "capacity": 6,
             "opening_hours": {"open": "07:00", "close": "23:00"},
             "booking_duration_minutes": 60,
+            "booking_charge": 0.00,
+            "booking_rules": "Maintain quiet study etiquette. Wipe whiteboard after use.",
+            "requires_approval": False,
+            "min_cancel_hours": 1,
+            "active": True,
+        },
+        {
+            "id": "22222222-2222-4222-8222-222222222104",
+            "name": "Indoor Badminton Court",
+            "category": "sports",
+            "description": "Wooden-sprung indoor badminton court with tournament lighting.",
+            "location": "Sports Pavilion · Level 1",
+            "capacity": 4,
+            "opening_hours": {"open": "06:00", "close": "22:00"},
+            "booking_duration_minutes": 60,
+            "booking_charge": 0.00,
+            "booking_rules": "Indoor badminton shoes only. Bring your own shuttlecocks.",
+            "requires_approval": False,
+            "min_cancel_hours": 2,
+            "active": True,
+        },
+        {
+            "id": "22222222-2222-4222-8222-222222222105",
+            "name": "Community Gymnasium",
+            "category": "fitness",
+            "description": "Strength training, cardio machines, and functional fitness zone.",
+            "location": "Central Clubhouse · Level 2",
+            "capacity": 12,
+            "opening_hours": {"open": "05:00", "close": "22:00"},
+            "booking_duration_minutes": 60,
+            "booking_charge": 0.00,
+            "booking_rules": "Carry a workout towel and sanitize equipment after use.",
+            "requires_approval": False,
+            "min_cancel_hours": 1,
+            "active": True,
+        },
+        {
+            "id": "22222222-2222-4222-8222-222222222106",
+            "name": "Swimming Pool Lane Pass",
+            "category": "swimming",
+            "description": "Temperature-controlled lap pool with dedicated kids splash deck.",
+            "location": "Courtyard Deck · Central Plaza",
+            "capacity": 16,
+            "opening_hours": {"open": "06:00", "close": "20:00"},
+            "booking_duration_minutes": 60,
+            "booking_charge": 0.00,
+            "booking_rules": "Shower before entering pool. Children under 12 must be accompanied by an adult.",
+            "requires_approval": False,
+            "min_cancel_hours": 2,
+            "active": True,
+        },
+        {
+            "id": "22222222-2222-4222-8222-222222222107",
+            "name": "Guest Suite A",
+            "category": "guest_room",
+            "description": "Furnished overnight community guest room for visiting family.",
+            "location": "Block C · Floor 1",
+            "capacity": 3,
+            "opening_hours": {"open": "08:00", "close": "20:00"},
+            "booking_duration_minutes": 480,
+            "booking_charge": 35.00,
+            "booking_rules": "Requires admin approval and valid guest ID at security desk.",
+            "requires_approval": True,
+            "min_cancel_hours": 12,
             "active": True,
         },
     ]
@@ -346,7 +424,41 @@ def main() -> int:
     except Exception as exc:
         print(f"Note: Resident portal tables skipped or pending migration ({exc}).")
 
-    print("Nestly Week 2 + Resident Portal demo seed complete.")
+    # 7. Seed Security Portal sample delivery & alert
+    try:
+        if security_users:
+            existing_deliveries = client.table("deliveries").select("id").limit(1).execute().data or []
+            if not existing_deliveries:
+                client.table("deliveries").insert(
+                    {
+                        "apartment_id": "11111111-1111-4111-8111-111111111101",
+                        "resident_name": residents[0]["display_name"] if residents else "Aarav Mehta",
+                        "delivery_type": "grocery",
+                        "vendor_or_carrier": "GreenBasket Express",
+                        "courier_name": "Vikram Singh",
+                        "courier_mobile": "+1-555-0188",
+                        "tracking_reference": "GB-88421",
+                        "status": "notified",
+                        "recorded_by": security_users[0]["id"],
+                    }
+                ).execute()
+            existing_alerts = client.table("security_alerts").select("id").limit(1).execute().data or []
+            if not existing_alerts:
+                client.table("security_alerts").insert(
+                    {
+                        "title": "Side Service Gate Sensor Offline",
+                        "description": "Magnetic gate latch sensor at Block B rear lane reported intermittent signal.",
+                        "alert_type": "suspicious_activity",
+                        "severity": "medium",
+                        "location": "Block B Rear Service Gate",
+                        "status": "open",
+                        "reported_by": security_users[0]["id"],
+                    }
+                ).execute()
+    except Exception as exc:
+        print(f"Note: Security portal tables skipped or pending migration ({exc}).")
+
+    print("Nestly Week 2 + Resident + Security Portal demo seed complete.")
     if not admin_users:
         print("Note: Run scripts/seed_demo.py first if admin/security/technician users are missing.")
     return 0

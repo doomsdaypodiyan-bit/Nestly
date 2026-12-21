@@ -2,6 +2,9 @@ import type {
   AgentExecuteResponse,
   AgentExecutionSummary,
   AgentMetrics,
+  AlertSeverity,
+  AlertStatus,
+  AlertType,
   ApartmentRecord,
   AuditLogEntry,
   Booking,
@@ -16,10 +19,15 @@ import type {
   ComplaintCreateInput,
   ComplaintListResponse,
   CurrentUser,
+  DailyVisitorReport,
+  DeliveryRecord,
+  DeliveryStatus,
+  DeliveryType,
   DemandAggregation,
   EligibleTechnician,
   Facility,
   FacilityAvailability,
+  FacilityWeeklyAvailability,
   FamilyMember,
   FamilyMemberCreateInput,
   GroceryListResponse,
@@ -30,13 +38,18 @@ import type {
   NotificationListResponse,
   ResidentActivityItem,
   ResidentDashboardSummary,
+  SecurityAlert,
+  SecurityDashboardSummary,
   Technician,
   Vendor,
   VendorComparisonOption,
   VendorQuote,
   Visitor,
+  VisitorCategory,
   VisitorCreateInput,
+  VisitorEntryLog,
   VisitorListResponse,
+  VisitorStatus,
   WorkOrder,
   WorkOrderListResponse,
   WorkOrderStatus,
@@ -147,8 +160,25 @@ export function updateWorkOrderStatus(
   })
 }
 
-export function fetchVisitors(accessToken: string): Promise<VisitorListResponse> {
-  return requestJson<VisitorListResponse>('/api/visitors?limit=50&offset=0', accessToken)
+export function fetchVisitors(
+  accessToken: string,
+  filters?: {
+    q?: string
+    category?: VisitorCategory
+    status?: VisitorStatus
+    date?: string
+  },
+): Promise<VisitorListResponse> {
+  const params = new URLSearchParams({ limit: '100', offset: '0' })
+  if (filters?.q?.trim()) params.set('q', filters.q.trim())
+  if (filters?.category) params.set('category', filters.category)
+  if (filters?.status) params.set('status', filters.status)
+  if (filters?.date) params.set('date', filters.date)
+  return requestJson<VisitorListResponse>(`/api/visitors?${params.toString()}`, accessToken)
+}
+
+export function fetchGateLogs(accessToken: string): Promise<VisitorEntryLog[]> {
+  return requestJson<VisitorEntryLog[]>('/api/visitors/logs?limit=30', accessToken)
 }
 
 export function registerVisitor(
@@ -222,8 +252,42 @@ export function decideGroupOrder(
   })
 }
 
-export function fetchFacilities(accessToken: string): Promise<Facility[]> {
-  return requestJson<Facility[]>('/api/facilities', accessToken)
+export function fetchFacilities(
+  accessToken: string,
+  includeInactive = false,
+): Promise<Facility[]> {
+  const qs = includeInactive ? '?include_inactive=true' : ''
+  return requestJson<Facility[]>(`/api/facilities${qs}`, accessToken)
+}
+
+export function createFacility(
+  accessToken: string,
+  input: Record<string, unknown>,
+): Promise<Facility> {
+  return requestJson<Facility>('/api/facilities', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function updateFacility(
+  accessToken: string,
+  facilityId: string,
+  input: Record<string, unknown>,
+): Promise<Facility> {
+  return requestJson<Facility>(`/api/facilities/${facilityId}`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })
+}
+
+export function deactivateFacility(
+  accessToken: string,
+  facilityId: string,
+): Promise<{ status: string; id: string }> {
+  return requestJson(`/api/facilities/${facilityId}`, accessToken, {
+    method: 'DELETE',
+  })
 }
 
 export function fetchFacilityAvailability(
@@ -237,17 +301,46 @@ export function fetchFacilityAvailability(
   )
 }
 
+export function fetchFacilityWeeklyAvailability(
+  accessToken: string,
+  facilityId: string,
+  startDate: string,
+): Promise<FacilityWeeklyAvailability> {
+  return requestJson<FacilityWeeklyAvailability>(
+    `/api/facilities/${facilityId}/weekly-availability?start_date=${encodeURIComponent(startDate)}`,
+    accessToken,
+  )
+}
+
 export function fetchBookings(accessToken: string): Promise<BookingListResponse> {
   return requestJson<BookingListResponse>('/api/bookings?limit=50&offset=0', accessToken)
 }
 
 export function createBooking(
   accessToken: string,
-  input: { facility_id: string; start_at: string; end_at: string; purpose?: string },
+  input: {
+    facility_id: string
+    start_at: string
+    end_at: string
+    participants_count?: number
+    purpose?: string
+  },
 ): Promise<Booking> {
   return requestJson<Booking>('/api/bookings', accessToken, {
     method: 'POST',
     body: JSON.stringify(input),
+  })
+}
+
+export function decideBookingApproval(
+  accessToken: string,
+  bookingId: string,
+  decision: 'approved' | 'rejected',
+  note?: string,
+): Promise<Booking> {
+  return requestJson<Booking>(`/api/bookings/${bookingId}/decision`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ decision, note: note || undefined }),
   })
 }
 
@@ -459,4 +552,83 @@ export function createCommunityContact(
     method: 'POST',
     body: JSON.stringify(input),
   })
+}
+
+export function fetchSecurityDashboard(accessToken: string): Promise<SecurityDashboardSummary> {
+  return requestJson<SecurityDashboardSummary>('/api/security/dashboard', accessToken)
+}
+
+export function fetchDeliveries(accessToken: string): Promise<DeliveryRecord[]> {
+  return requestJson<DeliveryRecord[]>('/api/security/deliveries', accessToken)
+}
+
+export function createDelivery(
+  accessToken: string,
+  input: {
+    apartment_id: string
+    resident_name?: string
+    delivery_type: DeliveryType
+    vendor_or_carrier: string
+    courier_name: string
+    courier_mobile?: string
+    tracking_reference?: string
+    notes?: string
+  },
+): Promise<DeliveryRecord> {
+  return requestJson<DeliveryRecord>('/api/security/deliveries', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function updateDeliveryStatus(
+  accessToken: string,
+  deliveryId: string,
+  status: DeliveryStatus,
+): Promise<DeliveryRecord> {
+  return requestJson<DeliveryRecord>(`/api/security/deliveries/${deliveryId}/status`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  })
+}
+
+export function fetchSecurityAlerts(accessToken: string): Promise<SecurityAlert[]> {
+  return requestJson<SecurityAlert[]>('/api/security/alerts', accessToken)
+}
+
+export function createSecurityAlert(
+  accessToken: string,
+  input: {
+    title: string
+    description: string
+    alert_type: AlertType
+    severity: AlertSeverity
+    location: string
+  },
+): Promise<SecurityAlert> {
+  return requestJson<SecurityAlert>('/api/security/alerts', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function updateSecurityAlertStatus(
+  accessToken: string,
+  alertId: string,
+  status: AlertStatus,
+): Promise<SecurityAlert> {
+  return requestJson<SecurityAlert>(`/api/security/alerts/${alertId}/status`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  })
+}
+
+export function fetchDailyVisitorReport(
+  accessToken: string,
+  dateStr: string,
+): Promise<DailyVisitorReport> {
+  return requestJson<DailyVisitorReport>(
+    `/api/security/reports/daily?date=${encodeURIComponent(dateStr)}`,
+    accessToken,
+  )
 }

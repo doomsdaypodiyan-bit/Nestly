@@ -11,6 +11,9 @@ import {
   LogOut,
   Megaphone,
   Menu,
+  Package,
+  ShieldAlert,
+  ShieldCheck,
   ShoppingBasket,
   User,
   Wrench,
@@ -29,6 +32,9 @@ import { NotificationsPanel } from './components/NotificationsPanel'
 import { ProfilePanel } from './components/ProfilePanel'
 import { ResidentActivityPanel } from './components/ResidentActivityPanel'
 import { ResidentDashboardPanel } from './components/ResidentDashboardPanel'
+import { SecurityAlertsPanel } from './components/SecurityAlertsPanel'
+import { SecurityDashboardPanel } from './components/SecurityDashboardPanel'
+import { SecurityDeliveriesPanel } from './components/SecurityDeliveriesPanel'
 import { VisitorsPanel } from './components/VisitorsPanel'
 import {
   ApiClientError,
@@ -38,6 +44,7 @@ import {
   fetchCommunityInfo,
   fetchComplaints,
   fetchCurrentUser,
+  fetchDeliveries,
   fetchFacilities,
   fetchFamilyMembers,
   fetchGroceryRequests,
@@ -45,6 +52,8 @@ import {
   fetchNotifications,
   fetchResidentActivity,
   fetchResidentDashboard,
+  fetchSecurityAlerts,
+  fetchSecurityDashboard,
   fetchTechnicians,
   fetchVendors,
   fetchVisitors,
@@ -58,6 +67,7 @@ import type {
   CommunityInfoResponse,
   Complaint,
   CurrentUser,
+  DeliveryRecord,
   Facility,
   FamilyMember,
   GroceryRequest,
@@ -65,6 +75,8 @@ import type {
   NotificationItem,
   ResidentActivityItem,
   ResidentDashboardSummary,
+  SecurityAlert,
+  SecurityDashboardSummary,
   Technician,
   UserRole,
   Vendor,
@@ -74,11 +86,14 @@ import type {
 
 type TabKey =
   | 'dashboard'
+  | 'security_dashboard'
   | 'profile'
   | 'community'
   | 'complaints'
   | 'activity'
   | 'visitors'
+  | 'deliveries'
+  | 'security_alerts'
   | 'grocery'
   | 'facilities'
   | 'concierge'
@@ -99,6 +114,7 @@ const ROLE_TABS: Record<UserRole, NavItem[]> = {
     { key: 'complaints', label: 'Maintenance', icon: Wrench },
     { key: 'activity', label: 'Resident Activity', icon: Activity },
     { key: 'visitors', label: 'Visitors', icon: DoorOpen },
+    { key: 'deliveries', label: 'Deliveries', icon: Package },
     { key: 'grocery', label: 'Grocery & Orders', icon: ShoppingBasket },
     { key: 'facilities', label: 'Facilities', icon: Calendar },
     { key: 'concierge', label: 'AI Concierge', icon: Bot },
@@ -108,15 +124,21 @@ const ROLE_TABS: Record<UserRole, NavItem[]> = {
     { key: 'concierge', label: 'AI Concierge', icon: Bot },
     { key: 'complaints', label: 'Complaints', icon: Wrench },
     { key: 'work_orders', label: 'Maintenance Dispatch', icon: Activity },
-    { key: 'community', label: 'Community Info', icon: Megaphone },
+    { key: 'security_dashboard', label: 'Security Overview', icon: ShieldCheck },
     { key: 'visitors', label: 'Visitors', icon: DoorOpen },
+    { key: 'deliveries', label: 'Deliveries', icon: Package },
+    { key: 'security_alerts', label: 'Security Alerts', icon: ShieldAlert },
+    { key: 'community', label: 'Community Info', icon: Megaphone },
     { key: 'grocery', label: 'Grocery & Orders', icon: ShoppingBasket },
     { key: 'facilities', label: 'Facilities', icon: Calendar },
     { key: 'notifications', label: 'Notifications & Audit', icon: Bell },
     { key: 'profile', label: 'Profile', icon: User },
   ],
   security: [
-    { key: 'visitors', label: 'Security Gate', icon: DoorOpen },
+    { key: 'security_dashboard', label: 'Security Dashboard', icon: ShieldCheck },
+    { key: 'visitors', label: 'Visitor Gate', icon: DoorOpen },
+    { key: 'deliveries', label: 'Deliveries', icon: Package },
+    { key: 'security_alerts', label: 'Security Alerts', icon: ShieldAlert },
     { key: 'community', label: 'Community Info', icon: Megaphone },
     { key: 'concierge', label: 'AI Concierge', icon: Bot },
     { key: 'notifications', label: 'Notifications', icon: Bell },
@@ -158,6 +180,9 @@ export function App() {
   const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([])
   const [residentActivity, setResidentActivity] = useState<ResidentActivityItem[]>([])
   const [communityInfo, setCommunityInfo] = useState<CommunityInfoResponse | null>(null)
+  const [securityDashboard, setSecurityDashboard] = useState<SecurityDashboardSummary | null>(null)
+  const [deliveries, setDeliveries] = useState<DeliveryRecord[]>([])
+  const [securityAlerts, setSecurityAlerts] = useState<SecurityAlert[]>([])
 
   const [loadingDomain, setLoadingDomain] = useState(false)
   const [domainError, setDomainError] = useState<string | null>(null)
@@ -187,6 +212,9 @@ export function App() {
         setFamilyMembers([])
         setResidentActivity([])
         setCommunityInfo(null)
+        setSecurityDashboard(null)
+        setDeliveries([])
+        setSecurityAlerts([])
         setProfileError(null)
       }
     })
@@ -215,13 +243,18 @@ export function App() {
       if (actor.role === 'resident' || actor.role === 'admin' || actor.role === 'security') {
         tasks.push(fetchApartments(token).then(setApartments))
         tasks.push(fetchVisitors(token).then((r) => setVisitors(r.items)))
+        tasks.push(fetchDeliveries(token).then(setDeliveries))
+      }
+      if (actor.role === 'security' || actor.role === 'admin') {
+        tasks.push(fetchSecurityDashboard(token).then(setSecurityDashboard))
+        tasks.push(fetchSecurityAlerts(token).then(setSecurityAlerts))
       }
       if (actor.role === 'resident' || actor.role === 'admin') {
         tasks.push(fetchComplaints(token).then((r) => setComplaints(r.items)))
         tasks.push(fetchGroceryRequests(token).then((r) => setGroceryRequests(r.items)))
         tasks.push(fetchVendors(token).then(setVendors))
         tasks.push(fetchGroupOrders(token).then(setGroupOrders))
-        tasks.push(fetchFacilities(token).then(setFacilities))
+        tasks.push(fetchFacilities(token, actor.role === 'admin').then(setFacilities))
         tasks.push(fetchBookings(token).then((r) => setBookings(r.items)))
       }
       if (actor.role === 'admin' || actor.role === 'technician') {
@@ -537,6 +570,41 @@ export function App() {
               onNavigate={navigateTo}
             />
           )}
+
+          {activeTab === 'security_dashboard' &&
+            (user.role === 'security' || user.role === 'admin') && (
+              <SecurityDashboardPanel
+                accessToken={accessToken}
+                user={user}
+                dashboard={securityDashboard}
+                visitors={visitors}
+                loading={loadingDomain}
+                onRefresh={() => void refreshRoleData(accessToken, user)}
+                onNavigate={navigateTo}
+              />
+            )}
+
+          {activeTab === 'deliveries' &&
+            (user.role === 'resident' || user.role === 'security' || user.role === 'admin') && (
+              <SecurityDeliveriesPanel
+                accessToken={accessToken}
+                user={user}
+                apartments={apartments}
+                deliveries={deliveries}
+                loading={loadingDomain}
+                onRefresh={() => void refreshRoleData(accessToken, user)}
+              />
+            )}
+
+          {activeTab === 'security_alerts' &&
+            (user.role === 'security' || user.role === 'admin') && (
+              <SecurityAlertsPanel
+                accessToken={accessToken}
+                alerts={securityAlerts}
+                loading={loadingDomain}
+                onRefresh={() => void refreshRoleData(accessToken, user)}
+              />
+            )}
 
           {activeTab === 'profile' && (
             <ProfilePanel

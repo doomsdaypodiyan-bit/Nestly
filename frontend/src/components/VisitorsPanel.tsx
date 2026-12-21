@@ -1,7 +1,24 @@
-import { useState, type FormEvent } from 'react'
-import { AlertCircle, CheckCircle2, DoorOpen, LogIn, LogOut, RefreshCw, ShieldAlert } from 'lucide-react'
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
+import {
+  AlertCircle,
+  Camera,
+  CheckCircle2,
+  DoorOpen,
+  LogIn,
+  LogOut,
+  Search,
+  ShieldAlert,
+  RefreshCw,
+} from 'lucide-react'
 import { ApiClientError, decideVisitor, logVisitorGateEvent, registerVisitor } from '../lib/api'
-import type { ApartmentRecord, CurrentUser, Visitor, VisitorStatus } from '../types/nestly'
+import { compressImageFileToDataUrl } from '../lib/imageUtils'
+import type {
+  ApartmentRecord,
+  CurrentUser,
+  Visitor,
+  VisitorCategory,
+  VisitorStatus,
+} from '../types/nestly'
 
 interface VisitorsPanelProps {
   accessToken: string
@@ -23,6 +40,14 @@ const VISITOR_STATUS_STYLE: Record<VisitorStatus, string> = {
   checked_out: 'bg-slate-100 text-slate-700 border-slate-200',
 }
 
+const CATEGORIES: { value: VisitorCategory; label: string }[] = [
+  { value: 'guest', label: 'Guest' },
+  { value: 'delivery', label: 'Delivery' },
+  { value: 'cab', label: 'Cab' },
+  { value: 'service_provider', label: 'Service Provider' },
+  { value: 'other', label: 'Other' },
+]
+
 export function VisitorsPanel({
   accessToken,
   user,
@@ -32,20 +57,72 @@ export function VisitorsPanel({
   error,
   onRefresh,
 }: VisitorsPanelProps) {
-  const defaultExpected = new Date(Date.now() + 30 * 60 * 1000).toISOString().slice(0, 16)
+  const defaultExpected = new Date(Date.now() + 5 * 60 * 1000).toISOString().slice(0, 16)
   const defaultExpiry = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString().slice(0, 16)
 
   const [apartmentId, setApartmentId] = useState(apartments[0]?.id ?? '')
   const [visitorName, setVisitorName] = useState('')
+  const [mobileNumber, setMobileNumber] = useState('')
+  const [category, setCategory] = useState<VisitorCategory>('guest')
+  const [residentName, setResidentName] = useState('')
+  const [vehicleNumber, setVehicleNumber] = useState('')
+  const [photoUrl, setPhotoUrl] = useState('')
   const [purpose, setPurpose] = useState('')
   const [expectedAt, setExpectedAt] = useState(defaultExpected)
   const [expiryAt, setExpiryAt] = useState(defaultExpiry)
+
+  const [searchQuery, setSearchQuery] = useState('')
+  const [filterCategory, setFilterCategory] = useState<'all' | VisitorCategory>('all')
+  const [filterStatus, setFilterStatus] = useState<'all' | VisitorStatus>('all')
+  const [filterDate, setFilterDate] = useState('')
+
   const [submitting, setSubmitting] = useState(false)
   const [actionBusyId, setActionBusyId] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null)
 
   const selectedApt = apartmentId || apartments[0]?.id || ''
   const canRegister = user.role === 'resident' || user.role === 'security' || user.role === 'admin'
+
+  const filteredVisitors = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return visitors.filter((v) => {
+      if (filterCategory !== 'all' && v.visitor_category !== filterCategory) return false
+      if (filterStatus !== 'all' && v.status !== filterStatus) return false
+      if (filterDate && v.expected_at.slice(0, 10) !== filterDate) return false
+      if (q) {
+        const hay = [
+          v.visitor_name,
+          v.resident_name ?? '',
+          v.apartment_label ?? '',
+          v.mobile_number ?? '',
+          v.entry_reference ?? '',
+          v.vehicle_number ?? '',
+          v.purpose,
+        ]
+          .join(' ')
+          .toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [visitors, searchQuery, filterCategory, filterStatus, filterDate])
+
+  async function handlePhotoUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setFeedback(null)
+    try {
+      const encoded = await compressImageFileToDataUrl(file, 360, 0.72)
+      setPhotoUrl(encoded)
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        msg: err instanceof Error ? err.message : 'Unable to attach visitor photo.',
+      })
+    } finally {
+      e.target.value = ''
+    }
+  }
 
   async function handleRegister(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -56,16 +133,28 @@ export function VisitorsPanel({
     }
     setSubmitting(true)
     try {
-      await registerVisitor(accessToken, {
+      const created = await registerVisitor(accessToken, {
         host_apartment_id: selectedApt,
         visitor_name: visitorName.trim(),
+        mobile_number: mobileNumber.trim() || undefined,
+        visitor_category: category,
+        resident_name: residentName.trim() || undefined,
+        vehicle_number: vehicleNumber.trim() || undefined,
+        photo_url: photoUrl.trim() || undefined,
         purpose: purpose.trim(),
         expected_at: new Date(expectedAt).toISOString(),
         expiry_at: new Date(expiryAt).toISOString(),
       })
       setVisitorName('')
+      setMobileNumber('')
+      setResidentName('')
+      setVehicleNumber('')
+      setPhotoUrl('')
       setPurpose('')
-      setFeedback({ type: 'ok', msg: 'Visitor registered (status: pending resident approval).' })
+      setFeedback({
+        type: 'ok',
+        msg: `Visitor registered (${created.entry_reference ?? 'pending approval'}) — host resident notified.`,
+      })
       onRefresh()
     } catch (err) {
       setFeedback({
@@ -120,17 +209,17 @@ export function VisitorsPanel({
         <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            Gate control rule: Entry is only authorized by FastAPI after an authenticated host
-            resident approves the visitor and before the pass expires.
+            Gate control policy: Entry is only authorized by FastAPI after host resident approval
+            and before expiry; duplicate active entries are automatically blocked.
           </span>
         </div>
       )}
 
       {canRegister && (
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="text-base font-semibold text-slate-900">Register visitor</h2>
+          <h2 className="text-base font-semibold text-slate-900">Register Visitor</h2>
           <p className="mt-1 text-xs text-slate-500">
-            New registrations enter as <strong>pending</strong> until approved by the host resident.
+            Creates a unique entry reference and sends an instant approval alert to unit residents.
           </p>
 
           {feedback && (
@@ -150,9 +239,9 @@ export function VisitorsPanel({
             </div>
           )}
 
-          <form onSubmit={handleRegister} className="mt-4 grid gap-4 sm:grid-cols-2">
+          <form onSubmit={handleRegister} className="mt-4 grid gap-4 sm:grid-cols-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Host apartment</label>
+              <label className="block text-xs font-medium text-slate-700">Host Apartment</label>
               <select
                 value={selectedApt}
                 onChange={(e) => setApartmentId(e.target.value)}
@@ -167,7 +256,22 @@ export function VisitorsPanel({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">Visitor name</label>
+              <label className="block text-xs font-medium text-slate-700">Visitor Category</label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as VisitorCategory)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Visitor Full Name</label>
               <input
                 type="text"
                 required
@@ -179,21 +283,69 @@ export function VisitorsPanel({
               />
             </div>
 
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Mobile Number</label>
+              <input
+                type="text"
+                value={mobileNumber}
+                onChange={(e) => setMobileNumber(e.target.value)}
+                placeholder="+1-555-0190"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Resident Name</label>
+              <input
+                type="text"
+                value={residentName}
+                onChange={(e) => setResidentName(e.target.value)}
+                placeholder="Aarav Mehta"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Vehicle Number (optional)
+              </label>
+              <input
+                type="text"
+                value={vehicleNumber}
+                onChange={(e) => setVehicleNumber(e.target.value)}
+                placeholder="KA-01-AB-1234"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase"
+              />
+            </div>
+
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-slate-700">Purpose of visit</label>
+              <label className="block text-xs font-medium text-slate-700">Purpose of Visit</label>
               <input
                 type="text"
                 required
                 minLength={3}
                 value={purpose}
                 onChange={(e) => setPurpose(e.target.value)}
-                placeholder="Guest visit / appliance delivery"
+                placeholder="Guest visit / courier delivery / AC maintenance"
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
 
+            <div className="flex items-end gap-2">
+              <label className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100">
+                <Camera className="h-3.5 w-3.5" />
+                {photoUrl ? 'Photo Attached' : 'Visitor Photo (opt)'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handlePhotoUpload(e)}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
             <div>
-              <label className="block text-xs font-medium text-slate-700">Expected arrival</label>
+              <label className="block text-xs font-medium text-slate-700">Expected Arrival</label>
               <input
                 type="datetime-local"
                 required
@@ -204,7 +356,7 @@ export function VisitorsPanel({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">Pass expires at</label>
+              <label className="block text-xs font-medium text-slate-700">Pass Expires At</label>
               <input
                 type="datetime-local"
                 required
@@ -214,11 +366,11 @@ export function VisitorsPanel({
               />
             </div>
 
-            <div className="flex justify-end sm:col-span-2">
+            <div className="flex items-end justify-end">
               <button
                 type="submit"
                 disabled={submitting || apartments.length === 0}
-                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                className="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
               >
                 {submitting ? 'Registering...' : 'Register visitor'}
               </button>
@@ -228,13 +380,15 @@ export function VisitorsPanel({
       )}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">Visitor requests &amp; gate log</h2>
+            <h2 className="text-base font-semibold text-slate-900">
+              Visitor Directory &amp; Gate Log ({filteredVisitors.length})
+            </h2>
             <p className="mt-0.5 text-xs text-slate-500">
               {user.role === 'resident'
-                ? 'Approve or reject visitors for your unit.'
-                : 'Live visitor authorization status.'}
+                ? 'Approve or reject visitors requesting entry to your unit.'
+                : 'Search by visitor, resident, unit, phone, or entry reference.'}
             </p>
           </div>
           <button
@@ -248,27 +402,94 @@ export function VisitorsPanel({
           </button>
         </div>
 
+        <div className="mt-4 grid gap-2.5 sm:grid-cols-4">
+          <div className="relative sm:col-span-2">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, mobile, unit, NST ref..."
+              className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs"
+            />
+          </div>
+          <select
+            value={filterCategory}
+            onChange={(e) => setFilterCategory(e.target.value as 'all' | VisitorCategory)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+          >
+            <option value="all">All Categories</option>
+            {CATEGORIES.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+          <div className="flex gap-2">
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value as 'all' | VisitorStatus)}
+              className="w-1/2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+            >
+              <option value="all">All Status</option>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="checked_in">Inside</option>
+              <option value="checked_out">Checked Out</option>
+              <option value="rejected">Rejected</option>
+            </select>
+            <input
+              type="date"
+              value={filterDate}
+              onChange={(e) => setFilterDate(e.target.value)}
+              className="w-1/2 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+            />
+          </div>
+        </div>
+
         {error && (
           <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
             {error}
           </div>
         )}
 
-        {visitors.length === 0 ? (
+        {filteredVisitors.length === 0 ? (
           <div className="mt-6 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
             <DoorOpen className="mx-auto h-7 w-7 text-slate-400" />
-            <p className="mt-2 text-sm font-medium text-slate-700">No visitor records yet</p>
+            <p className="mt-2 text-sm font-medium text-slate-700">No matching visitor records</p>
           </div>
         ) : (
           <ul className="mt-5 space-y-3">
-            {visitors.map((v) => (
+            {filteredVisitors.map((v) => (
               <li key={v.id} className="rounded-xl border border-slate-200 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900">{v.visitor_name}</p>
-                    <p className="text-xs text-slate-500">
-                      {v.apartment_label ?? 'Unit'} · {v.purpose}
-                    </p>
+                  <div className="flex items-center gap-3">
+                    {v.photo_url && (
+                      <img
+                        src={v.photo_url}
+                        alt={v.visitor_name}
+                        className="h-11 w-11 rounded-lg border border-slate-200 object-cover"
+                      />
+                    )}
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-slate-900">{v.visitor_name}</p>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-700">
+                          {v.visitor_category.replace('_', ' ')}
+                        </span>
+                        {v.entry_reference && (
+                          <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700">
+                            {v.entry_reference}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        {v.apartment_label ?? 'Unit'}
+                        {v.resident_name ? ` (${v.resident_name})` : ''} · {v.purpose}
+                        {v.mobile_number ? ` · ${v.mobile_number}` : ''}
+                        {v.vehicle_number ? ` · ${v.vehicle_number}` : ''}
+                      </p>
+                    </div>
                   </div>
                   <span
                     className={`rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize ${VISITOR_STATUS_STYLE[v.status]}`}
@@ -277,9 +498,19 @@ export function VisitorsPanel({
                   </span>
                 </div>
 
-                <div className="mt-2 text-xs text-slate-500">
-                  Window: {new Date(v.expected_at).toLocaleString()} →{' '}
-                  {new Date(v.expiry_at).toLocaleString()}
+                <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-500">
+                  <span>
+                    Window: {new Date(v.expected_at).toLocaleString()} →{' '}
+                    {new Date(v.expiry_at).toLocaleString()}
+                  </span>
+                  {v.checked_in_at && (
+                    <span className="text-sky-700">
+                      In: {new Date(v.checked_in_at).toLocaleString()}
+                    </span>
+                  )}
+                  {v.checked_out_at && (
+                    <span>Out: {new Date(v.checked_out_at).toLocaleString()}</span>
+                  )}
                 </div>
 
                 {user.role === 'resident' && v.status === 'pending' && (

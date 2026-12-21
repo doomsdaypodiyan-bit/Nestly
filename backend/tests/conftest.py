@@ -22,7 +22,13 @@ from app.schemas.complaint import (
     WorkOrderResponse,
     WorkOrderStatus,
 )
-from app.schemas.facility import BookingResponse, BookingStatus, FacilityResponse
+from app.schemas.facility import (
+    BookingResponse,
+    BookingStatus,
+    FacilityCreate,
+    FacilityResponse,
+    FacilityUpdate,
+)
 from app.schemas.grocery import (
     GroceryRequestResponse,
     GroceryRequestStatus,
@@ -46,8 +52,18 @@ from app.schemas.resident import (
     FamilyRelationship,
     NoticeCategory,
 )
+from app.schemas.security_ops import (
+    AlertSeverity,
+    AlertStatus,
+    AlertType,
+    DeliveryResponse,
+    DeliveryStatus,
+    DeliveryType,
+    SecurityAlertResponse,
+)
 from app.schemas.visitor import (
     ApprovalDecision,
+    VisitorCategory,
     VisitorEntryLogResponse,
     VisitorResponse,
     VisitorStatus,
@@ -93,6 +109,8 @@ class InMemoryTestRepository:
     community_notices: list[CommunityNoticeResponse] = field(default_factory=list)
     community_events: list[CommunityEventResponse] = field(default_factory=list)
     community_contacts: list[CommunityContactResponse] = field(default_factory=list)
+    deliveries: list[DeliveryResponse] = field(default_factory=list)
+    security_alerts: list[SecurityAlertResponse] = field(default_factory=list)
 
     def get_user_profile(
         self, user_id: str, email: str | None, access_token: str | None = None
@@ -326,6 +344,12 @@ class InMemoryTestRepository:
         expected_at: datetime,
         expiry_at: datetime,
         created_by: str,
+        mobile_number: str | None = None,
+        visitor_category: VisitorCategory = VisitorCategory.GUEST,
+        resident_name: str | None = None,
+        vehicle_number: str | None = None,
+        photo_url: str | None = None,
+        entry_reference: str | None = None,
         access_token: str | None = None,
     ) -> VisitorResponse:
         now = datetime.now(timezone.utc)
@@ -335,7 +359,13 @@ class InMemoryTestRepository:
             host_apartment_id=host_apartment_id,
             apartment_label=f"Block {apt.block} · {apt.unit_number}" if apt else None,
             visitor_name=visitor_name,
+            mobile_number=mobile_number,
+            visitor_category=visitor_category,
+            resident_name=resident_name,
             purpose=purpose,
+            vehicle_number=vehicle_number,
+            photo_url=photo_url,
+            entry_reference=entry_reference,
             expected_at=expected_at,
             expiry_at=expiry_at,
             status=VisitorStatus.PENDING,
@@ -397,17 +427,28 @@ class InMemoryTestRepository:
         new_visitor_status: VisitorStatus,
         access_token: str | None = None,
     ) -> VisitorEntryLogResponse:
+        now = datetime.now(timezone.utc)
+        matched_v: VisitorResponse | None = None
         for idx, v in enumerate(self.visitors):
             if v.id == visitor_id:
-                self.visitors[idx] = v.model_copy(update={"status": new_visitor_status})
+                updates: dict[str, Any] = {"status": new_visitor_status}
+                if new_visitor_status == VisitorStatus.CHECKED_IN:
+                    updates["checked_in_at"] = now
+                elif new_visitor_status == VisitorStatus.CHECKED_OUT:
+                    updates["checked_out_at"] = now
+                matched_v = v.model_copy(update=updates)
+                self.visitors[idx] = matched_v
         log = VisitorEntryLogResponse(
             id=str(uuid4()),
             visitor_id=visitor_id,
+            visitor_name=matched_v.visitor_name if matched_v else None,
+            apartment_label=matched_v.apartment_label if matched_v else None,
+            entry_reference=matched_v.entry_reference if matched_v else None,
             guard_profile_id=guard_profile_id,
             event_type=event_type,
-            event_at=datetime.now(timezone.utc),
+            event_at=now,
         )
-        self.visitor_logs.append(log)
+        self.visitor_logs.insert(0, log)
         return log
 
     def create_grocery_request(
@@ -515,8 +556,50 @@ class InMemoryTestRepository:
                 return updated
         raise ApiError(status_code=404, detail="Order not found.", error_code="GROUP_ORDER_NOT_FOUND")
 
-    def list_facilities(self, access_token: str | None = None) -> list[FacilityResponse]:
+    def list_facilities(
+        self, include_inactive: bool = False, access_token: str | None = None
+    ) -> list[FacilityResponse]:
+        if include_inactive:
+            return list(self.facilities)
         return [f for f in self.facilities if f.active]
+
+    def create_facility(
+        self, payload: FacilityCreate, access_token: str | None = None
+    ) -> FacilityResponse:
+        fac = FacilityResponse(
+            id=str(uuid4()),
+            name=payload.name.strip(),
+            category=payload.category.strip().lower(),
+            description=payload.description.strip(),
+            location=payload.location.strip(),
+            image_urls=payload.image_urls,
+            capacity=payload.capacity,
+            opening_hours=payload.opening_hours,
+            booking_duration_minutes=payload.booking_duration_minutes,
+            booking_charge=payload.booking_charge,
+            booking_rules=payload.booking_rules.strip(),
+            requires_approval=payload.requires_approval,
+            max_advance_days=payload.max_advance_days,
+            min_cancel_hours=payload.min_cancel_hours,
+            blocked_dates=payload.blocked_dates,
+            active=payload.active,
+        )
+        self.facilities.append(fac)
+        return fac
+
+    def update_facility(
+        self,
+        facility_id: str,
+        payload: FacilityUpdate,
+        access_token: str | None = None,
+    ) -> FacilityResponse | None:
+        updates = payload.model_dump(exclude_none=True)
+        for idx, fac in enumerate(self.facilities):
+            if fac.id == facility_id:
+                updated = fac.model_copy(update=updates)
+                self.facilities[idx] = updated
+                return updated
+        return None
 
     def get_facility_by_id(
         self, facility_id: str, access_token: str | None = None
@@ -534,7 +617,7 @@ class InMemoryTestRepository:
             b
             for b in self.bookings
             if b.facility_id == facility_id
-            and b.status == BookingStatus.CONFIRMED
+            and b.status in (BookingStatus.CONFIRMED, BookingStatus.PENDING_APPROVAL)
             and b.start_at < window_end
             and b.end_at > window_start
         ]
@@ -546,6 +629,9 @@ class InMemoryTestRepository:
         start_at: datetime,
         end_at: datetime,
         purpose: str | None,
+        participants_count: int = 1,
+        booking_reference: str | None = None,
+        initial_status: BookingStatus = BookingStatus.CONFIRMED,
         access_token: str | None = None,
     ) -> BookingResponse:
         fac = self.get_facility_by_id(facility_id)
@@ -556,12 +642,31 @@ class InMemoryTestRepository:
             resident_id=resident_id,
             start_at=start_at,
             end_at=end_at,
+            participants_count=participants_count,
             purpose=purpose,
-            status=BookingStatus.CONFIRMED,
+            booking_reference=booking_reference,
+            status=initial_status,
             created_at=datetime.now(timezone.utc),
         )
         self.bookings.insert(0, booking)
         return booking
+
+    def review_booking(
+        self,
+        booking_id: str,
+        new_status: BookingStatus,
+        reviewed_by: str,
+        approval_note: str | None,
+        access_token: str | None = None,
+    ) -> BookingResponse | None:
+        for idx, b in enumerate(self.bookings):
+            if b.id == booking_id:
+                updated = b.model_copy(
+                    update={"status": new_status, "approval_note": approval_note}
+                )
+                self.bookings[idx] = updated
+                return updated
+        return None
 
     def list_bookings(
         self,
@@ -998,6 +1103,129 @@ class InMemoryTestRepository:
         )
         self.community_contacts.append(contact)
         return contact
+
+    def list_visitor_gate_logs(
+        self, limit: int = 30, access_token: str | None = None
+    ) -> list[VisitorEntryLogResponse]:
+        return self.visitor_logs[:limit]
+
+    def list_admin_ids(self, access_token: str | None = None) -> list[str]:
+        return [
+            uid for uid, p in self.profiles.items() if p.role == UserRole.ADMIN
+        ]
+
+    def create_delivery(
+        self,
+        apartment_id: str,
+        resident_name: str | None,
+        delivery_type: DeliveryType,
+        vendor_or_carrier: str,
+        courier_name: str,
+        courier_mobile: str | None,
+        tracking_reference: str | None,
+        notes: str | None,
+        recorded_by: str,
+        access_token: str | None = None,
+    ) -> DeliveryResponse:
+        apt = self.apartments.get(apartment_id)
+        d = DeliveryResponse(
+            id=str(uuid4()),
+            apartment_id=apartment_id,
+            apartment_label=f"Block {apt.block} · {apt.unit_number}" if apt else None,
+            resident_name=resident_name,
+            delivery_type=delivery_type,
+            vendor_or_carrier=vendor_or_carrier,
+            courier_name=courier_name,
+            courier_mobile=courier_mobile,
+            tracking_reference=tracking_reference,
+            notes=notes,
+            status=DeliveryStatus.AT_GATE,
+            recorded_by=recorded_by,
+            received_at=datetime.now(timezone.utc),
+        )
+        self.deliveries.insert(0, d)
+        return d
+
+    def list_deliveries(
+        self,
+        apartment_ids: list[str] | None = None,
+        limit: int = 60,
+        access_token: str | None = None,
+    ) -> list[DeliveryResponse]:
+        rows = self.deliveries
+        if apartment_ids is not None:
+            rows = [d for d in rows if d.apartment_id in apartment_ids]
+        return rows[:limit]
+
+    def get_delivery_by_id(
+        self, delivery_id: str, access_token: str | None = None
+    ) -> DeliveryResponse | None:
+        return next((d for d in self.deliveries if d.id == delivery_id), None)
+
+    def update_delivery_status(
+        self, delivery_id: str, new_status: DeliveryStatus, access_token: str | None = None
+    ) -> DeliveryResponse | None:
+        for idx, d in enumerate(self.deliveries):
+            if d.id == delivery_id:
+                updates: dict[str, Any] = {"status": new_status}
+                if new_status == DeliveryStatus.COLLECTED:
+                    updates["collected_at"] = datetime.now(timezone.utc)
+                updated = d.model_copy(update=updates)
+                self.deliveries[idx] = updated
+                return updated
+        return None
+
+    def create_security_alert(
+        self,
+        title: str,
+        description: str,
+        alert_type: AlertType,
+        severity: AlertSeverity,
+        location: str,
+        reported_by: str,
+        access_token: str | None = None,
+    ) -> SecurityAlertResponse:
+        a = SecurityAlertResponse(
+            id=str(uuid4()),
+            title=title,
+            description=description,
+            alert_type=alert_type,
+            severity=severity,
+            location=location,
+            status=AlertStatus.OPEN,
+            reported_by=reported_by,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.security_alerts.insert(0, a)
+        return a
+
+    def list_security_alerts(
+        self, limit: int = 50, access_token: str | None = None
+    ) -> list[SecurityAlertResponse]:
+        return self.security_alerts[:limit]
+
+    def get_security_alert_by_id(
+        self, alert_id: str, access_token: str | None = None
+    ) -> SecurityAlertResponse | None:
+        return next((a for a in self.security_alerts if a.id == alert_id), None)
+
+    def update_security_alert_status(
+        self,
+        alert_id: str,
+        new_status: AlertStatus,
+        resolved_by: str | None,
+        access_token: str | None = None,
+    ) -> SecurityAlertResponse | None:
+        for idx, a in enumerate(self.security_alerts):
+            if a.id == alert_id:
+                updates: dict[str, Any] = {"status": new_status}
+                if new_status == AlertStatus.RESOLVED:
+                    updates["resolved_by"] = resolved_by
+                    updates["resolved_at"] = datetime.now(timezone.utc)
+                updated = a.model_copy(update=updates)
+                self.security_alerts[idx] = updated
+                return updated
+        return None
 
 
 class FakeTokenVerifier:

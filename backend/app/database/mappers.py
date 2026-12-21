@@ -35,7 +35,21 @@ from app.schemas.resident import (
     FamilyRelationship,
     NoticeCategory,
 )
-from app.schemas.visitor import VisitorEntryLogResponse, VisitorResponse, VisitorStatus
+from app.schemas.security_ops import (
+    AlertSeverity,
+    AlertStatus,
+    AlertType,
+    DeliveryResponse,
+    DeliveryStatus,
+    DeliveryType,
+    SecurityAlertResponse,
+)
+from app.schemas.visitor import (
+    VisitorCategory,
+    VisitorEntryLogResponse,
+    VisitorResponse,
+    VisitorStatus,
+)
 
 
 def _first_nested(value: Any) -> dict[str, Any] | None:
@@ -149,15 +163,24 @@ def map_work_order(row: dict[str, Any]) -> WorkOrderResponse:
 def map_visitor(row: dict[str, Any]) -> VisitorResponse:
     """Map a visitors DB row to VisitorResponse."""
     apt = _first_nested(row.get("apartments"))
+    raw_cat = row.get("visitor_category") or "guest"
     return VisitorResponse(
         id=str(row["id"]),
         host_apartment_id=str(row["host_apartment_id"]),
         apartment_label=format_apartment_label(apt),
         visitor_name=row["visitor_name"],
+        mobile_number=row.get("mobile_number"),
+        visitor_category=VisitorCategory(raw_cat),
+        resident_name=row.get("resident_name"),
         purpose=row["purpose"],
+        vehicle_number=row.get("vehicle_number"),
+        photo_url=row.get("photo_url"),
+        entry_reference=row.get("entry_reference"),
         expected_at=row["expected_at"],
         expiry_at=row["expiry_at"],
         status=VisitorStatus(row["status"]),
+        checked_in_at=row.get("checked_in_at"),
+        checked_out_at=row.get("checked_out_at"),
         created_by=str(row["created_by"]),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
@@ -166,9 +189,14 @@ def map_visitor(row: dict[str, Any]) -> VisitorResponse:
 
 def map_visitor_entry_log(row: dict[str, Any]) -> VisitorEntryLogResponse:
     """Map a visitor_entry_logs DB row to VisitorEntryLogResponse."""
+    vis = _first_nested(row.get("visitors"))
+    apt = _first_nested(vis.get("apartments")) if vis else None
     return VisitorEntryLogResponse(
         id=str(row["id"]),
         visitor_id=str(row["visitor_id"]),
+        visitor_name=(vis or {}).get("visitor_name"),
+        apartment_label=format_apartment_label(apt),
+        entry_reference=(vis or {}).get("entry_reference"),
         guard_profile_id=str(row["guard_profile_id"]),
         event_type=row["event_type"],
         event_at=row["event_at"],
@@ -265,10 +293,20 @@ def map_facility(row: dict[str, Any]) -> FacilityResponse:
     return FacilityResponse(
         id=str(row["id"]),
         name=row["name"],
+        category=row.get("category") or "clubhouse",
         description=row.get("description") or "",
+        location=row.get("location") or "Community Amenity Wing",
+        image_urls=list(row.get("image_urls") or []),
         capacity=int(row["capacity"]),
         opening_hours=dict(row.get("opening_hours") or {"open": "06:00", "close": "22:00"}),
         booking_duration_minutes=int(row.get("booking_duration_minutes") or 60),
+        booking_charge=float(row.get("booking_charge") or 0.0),
+        booking_rules=row.get("booking_rules")
+        or "Please vacate the facility on time and leave the space clean.",
+        requires_approval=bool(row.get("requires_approval", False)),
+        max_advance_days=int(row.get("max_advance_days") or 30),
+        min_cancel_hours=int(row.get("min_cancel_hours") or 2),
+        blocked_dates=list(row.get("blocked_dates") or []),
         active=bool(row["active"]),
     )
 
@@ -283,7 +321,10 @@ def map_booking(row: dict[str, Any]) -> BookingResponse:
         resident_id=str(row["resident_id"]),
         start_at=row["start_at"],
         end_at=row["end_at"],
+        participants_count=int(row.get("participants_count") or 1),
         purpose=row.get("purpose"),
+        booking_reference=row.get("booking_reference"),
+        approval_note=row.get("approval_note"),
         status=BookingStatus(row["status"]),
         created_at=row["created_at"],
     )
@@ -387,4 +428,42 @@ def map_community_contact(row: dict[str, Any]) -> CommunityContactResponse:
         availability=row.get("availability") or "24/7",
         is_emergency=bool(row.get("is_emergency", False)),
         created_at=row["created_at"],
+    )
+
+
+def map_delivery(row: dict[str, Any]) -> DeliveryResponse:
+    """Map a deliveries DB row to DeliveryResponse."""
+    apt = _first_nested(row.get("apartments"))
+    return DeliveryResponse(
+        id=str(row["id"]),
+        apartment_id=str(row["apartment_id"]),
+        apartment_label=format_apartment_label(apt),
+        resident_name=row.get("resident_name"),
+        delivery_type=DeliveryType(row.get("delivery_type") or "courier"),
+        vendor_or_carrier=row["vendor_or_carrier"],
+        courier_name=row["courier_name"],
+        courier_mobile=row.get("courier_mobile"),
+        tracking_reference=row.get("tracking_reference"),
+        notes=row.get("notes"),
+        status=DeliveryStatus(row.get("status") or "at_gate"),
+        recorded_by=str(row["recorded_by"]),
+        received_at=row["received_at"],
+        collected_at=row.get("collected_at"),
+    )
+
+
+def map_security_alert(row: dict[str, Any]) -> SecurityAlertResponse:
+    """Map a security_alerts DB row to SecurityAlertResponse."""
+    return SecurityAlertResponse(
+        id=str(row["id"]),
+        title=row["title"],
+        description=row["description"],
+        alert_type=AlertType(row.get("alert_type") or "suspicious_activity"),
+        severity=AlertSeverity(row.get("severity") or "high"),
+        location=row["location"],
+        status=AlertStatus(row.get("status") or "open"),
+        reported_by=str(row["reported_by"]),
+        resolved_by=str(row["resolved_by"]) if row.get("resolved_by") else None,
+        created_at=row["created_at"],
+        resolved_at=row.get("resolved_at"),
     )

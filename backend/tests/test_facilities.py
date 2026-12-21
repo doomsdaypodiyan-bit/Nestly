@@ -111,3 +111,128 @@ def test_booking_confirmation_notifications_and_reminder(client: TestClient) -> 
     audit = client.get("/api/audit-logs", headers={"Authorization": "Bearer token-admin"})
     assert audit.status_code == 200
     assert any(entry["action"] == "facility_booking_created" for entry in audit.json())
+
+
+def test_admin_facility_management_slots_blocked_dates_and_approval_flow(
+    client: TestClient,
+) -> None:
+    target = (date.today() + timedelta(days=2)).isoformat()
+    blocked_day = (date.today() + timedelta(days=4)).isoformat()
+
+    # Resident cannot create a facility
+    res_create = client.post(
+        "/api/facilities",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={"name": "Sky Lounge", "capacity": 10},
+    )
+    assert res_create.status_code == 403
+
+    # Admin creates an approval-required facility with a charge & blocked date
+    hall_resp = client.post(
+        "/api/facilities",
+        headers={"Authorization": "Bearer token-admin"},
+        json={
+            "name": "Clubhouse Banquet Hall",
+            "category": "hall",
+            "location": "Clubhouse Ground Floor",
+            "description": "Large banquet hall",
+            "capacity": 20,
+            "opening_hours": {"open": "08:00", "close": "20:00"},
+            "booking_duration_minutes": 120,
+            "booking_charge": 50.0,
+            "requires_approval": True,
+            "min_cancel_hours": 2,
+            "blocked_dates": [blocked_day],
+        },
+    )
+    assert hall_resp.status_code == 201
+    hall_id = hall_resp.json()["id"]
+
+    # Availability endpoint returns computed slots & weekly summary
+    avail = client.get(
+        f"/api/facilities/{hall_id}/availability?date={target}",
+        headers={"Authorization": "Bearer token-resident-1"},
+    )
+    assert avail.status_code == 200
+    assert len(avail.json()["time_slots"]) == 6
+
+    weekly = client.get(
+        f"/api/facilities/{hall_id}/weekly-availability?start_date={target}",
+        headers={"Authorization": "Bearer token-resident-1"},
+    )
+    assert weekly.status_code == 200
+    assert len(weekly.json()["days"]) == 7
+
+    # Blocked date is rejected
+    blocked_try = client.post(
+        "/api/bookings",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={
+            "facility_id": hall_id,
+            "start_at": f"{blocked_day}T10:00:00Z",
+            "end_at": f"{blocked_day}T12:00:00Z",
+        },
+    )
+    assert blocked_try.status_code == 409
+    assert blocked_try.json()["error_code"] == "DATE_BLOCKED"
+
+    # Exceeding capacity is rejected
+    over_cap = client.post(
+        "/api/bookings",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={
+            "facility_id": hall_id,
+            "start_at": f"{target}T10:00:00Z",
+            "end_at": f"{target}T12:00:00Z",
+            "participants_count": 25,
+        },
+    )
+    assert over_cap.status_code == 422
+    assert over_cap.json()["error_code"] == "CAPACITY_EXCEEDED"
+
+    # Valid booking enters pending_approval and prevents double booking on same slot
+    created = client.post(
+        "/api/bookings",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={
+            "facility_id": hall_id,
+            "start_at": f"{target}T10:00:00Z",
+            "end_at": f"{target}T12:00:00Z",
+            "participants_count": 12,
+            "purpose": "Family dinner",
+        },
+    )
+    assert created.status_code == 201
+    b_data = created.json()
+    assert b_data["status"] == "pending_approval"
+    assert b_data["booking_reference"].startswith("BKG-")
+
+    conflict = client.post(
+        "/api/bookings",
+        headers={"Authorization": "Bearer token-resident-2"},
+        json={
+            "facility_id": hall_id,
+            "start_at": f"{target}T10:00:00Z",
+            "end_at": f"{target}T12:00:00Z",
+        },
+    )
+    assert conflict.status_code == 409
+
+    # Resident cannot approve own booking; Admin approves -> confirmed + resident notified
+    assert (
+        client.post(
+            f"/api/bookings/{b_data['id']}/decision",
+            headers={"Authorization": "Bearer token-resident-1"},
+            json={"decision": "approved"},
+        ).status_code
+        == 403
+    )
+
+    approved = client.post(
+        f"/api/bookings/{b_data['id']}/decision",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"decision": "approved", "note": "Deposit waived"},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "confirmed"
+    assert approved.json()["approval_note"] == "Deposit waived"

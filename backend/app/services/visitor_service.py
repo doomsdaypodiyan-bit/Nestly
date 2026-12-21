@@ -1,6 +1,7 @@
-"""Visitor registration, resident approval, and security gate business rules."""
+"""Visitor registration, duplicate-entry prevention, resident approval, and gate rules."""
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from uuid import uuid4
 from fastapi import status
 
 from app.core.security import ApiError
@@ -8,6 +9,7 @@ from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse, UserRole
 from app.schemas.visitor import (
     VisitorApprovalRequest,
+    VisitorCategory,
     VisitorCreate,
     VisitorEntryLogResponse,
     VisitorListResponse,
@@ -28,7 +30,7 @@ def register_visitor(
     repo: DataRepository,
     access_token: str | None = None,
 ) -> VisitorResponse:
-    """Register a visitor request (security/admin for any unit; resident for own unit)."""
+    """Register a visitor request, preventing duplicate active inside entries."""
     require_roles(
         actor,
         {UserRole.RESIDENT, UserRole.SECURITY, UserRole.ADMIN},
@@ -43,6 +45,31 @@ def register_visitor(
             detail="Residents can only register visitors for their own active apartment.",
             error_code="APARTMENT_ACCESS_DENIED",
         )
+
+    # Prevent registering a duplicate entry for someone currently checked in at the same unit
+    active_inside, _ = repo.list_visitors(
+        host_apartment_ids=[apt_id],
+        visitor_status=VisitorStatus.CHECKED_IN,
+        limit=50,
+        offset=0,
+        access_token=access_token,
+    )
+    target_name = payload.visitor_name.strip().lower()
+    for existing in active_inside:
+        same_name = existing.visitor_name.strip().lower() == target_name
+        same_phone = bool(
+            payload.mobile_number
+            and existing.mobile_number
+            and existing.mobile_number.strip() == payload.mobile_number.strip()
+        )
+        if same_name or same_phone:
+            raise ApiError(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"{existing.visitor_name} already has an active checked-in entry for this unit.",
+                error_code="DUPLICATE_ACTIVE_ENTRY",
+            )
+
+    entry_ref = f"NST-{uuid4().hex[:6].upper()}"
     visitor = repo.create_visitor(
         host_apartment_id=apt_id,
         visitor_name=payload.visitor_name,
@@ -50,6 +77,12 @@ def register_visitor(
         expected_at=payload.expected_at,
         expiry_at=payload.expiry_at,
         created_by=actor.id,
+        mobile_number=payload.mobile_number,
+        visitor_category=payload.visitor_category,
+        resident_name=payload.resident_name,
+        vehicle_number=payload.vehicle_number,
+        photo_url=payload.photo_url,
+        entry_reference=entry_ref,
         access_token=access_token,
     )
     repo.record_audit_log(
@@ -57,7 +90,11 @@ def register_visitor(
         action="visitor_registered",
         entity_type="visitor",
         entity_id=visitor.id,
-        metadata={"host_apartment_id": apt_id},
+        metadata={
+            "host_apartment_id": apt_id,
+            "category": payload.visitor_category.value,
+            "entry_reference": entry_ref,
+        },
         access_token=access_token,
     )
     for host_resident_id in repo.list_resident_ids_for_apartment(apt_id, access_token):
@@ -65,8 +102,8 @@ def register_visitor(
             repo=repo,
             recipient_id=host_resident_id,
             event_type="visitor_approval_requested",
-            title="Visitor approval requested",
-            body=f"{visitor.visitor_name} ({visitor.purpose}) is awaiting your approval.",
+            title=f"Visitor approval requested ({entry_ref})",
+            body=f"{visitor.visitor_name} ({visitor.visitor_category.value}: {visitor.purpose}) awaits your approval.",
             access_token=access_token,
         )
     return visitor
@@ -76,6 +113,9 @@ def list_visitors(
     actor: CurrentUserResponse,
     repo: DataRepository,
     visitor_status: VisitorStatus | None = None,
+    visitor_category: VisitorCategory | None = None,
+    search_query: str | None = None,
+    target_date: date | None = None,
     limit: int = 20,
     offset: int = 0,
     access_token: str | None = None,
@@ -91,14 +131,60 @@ def list_visitors(
         if actor.role == UserRole.RESIDENT
         else None
     )
+    has_client_filters = bool(visitor_category or (search_query and search_query.strip()) or target_date)
+    fetch_limit = 100 if has_client_filters else limit
+    fetch_offset = 0 if has_client_filters else offset
+
     items, total = repo.list_visitors(
         host_apartment_ids=host_ids,
         visitor_status=visitor_status,
-        limit=limit,
-        offset=offset,
+        limit=fetch_limit,
+        offset=fetch_offset,
         access_token=access_token,
     )
+
+    if has_client_filters:
+        needle = (search_query or "").strip().lower()
+        filtered: list[VisitorResponse] = []
+        for item in items:
+            if visitor_category and item.visitor_category != visitor_category:
+                continue
+            if target_date and _ensure_utc(item.expected_at).date() != target_date:
+                continue
+            if needle:
+                haystack = " ".join(
+                    [
+                        item.visitor_name or "",
+                        item.resident_name or "",
+                        item.apartment_label or "",
+                        item.mobile_number or "",
+                        item.entry_reference or "",
+                        item.vehicle_number or "",
+                        item.purpose or "",
+                    ]
+                ).lower()
+                if needle not in haystack:
+                    continue
+            filtered.append(item)
+        total = len(filtered)
+        items = filtered[offset : offset + limit]
+
     return VisitorListResponse(items=items, total=total, limit=limit, offset=offset)
+
+
+def list_gate_logs(
+    actor: CurrentUserResponse,
+    repo: DataRepository,
+    limit: int = 30,
+    access_token: str | None = None,
+) -> list[VisitorEntryLogResponse]:
+    """Return recent gate entry/exit logs for security and admin."""
+    require_roles(
+        actor,
+        {UserRole.SECURITY, UserRole.ADMIN},
+        "Only security personnel and admins can view gate activity logs.",
+    )
+    return repo.list_visitor_gate_logs(limit=limit, access_token=access_token)
 
 
 def decide_visitor_approval(
@@ -166,7 +252,7 @@ def decide_visitor_approval(
             recipient_id=visitor.created_by,
             event_type=f"visitor_{payload.decision.value}",
             title=f"Visitor {payload.decision.value}",
-            body=f"Resident {payload.decision.value} entry for {visitor.visitor_name}.",
+            body=f"Resident {payload.decision.value} entry for {visitor.visitor_name} ({visitor.entry_reference or visitor_id[:8]}).",
             access_token=access_token,
         )
     return updated
@@ -178,7 +264,7 @@ def record_visitor_entry(
     repo: DataRepository,
     access_token: str | None = None,
 ) -> VisitorEntryLogResponse:
-    """Verify resident approval and expiry before security logs gate entry."""
+    """Verify resident approval, expiry, and no duplicate active entry before logging gate entry."""
     require_roles(
         actor,
         {UserRole.SECURITY},
@@ -190,6 +276,12 @@ def record_visitor_entry(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Visitor request not found.",
             error_code="VISITOR_NOT_FOUND",
+        )
+    if visitor.status == VisitorStatus.CHECKED_IN:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Visitor is already checked in inside the community.",
+            error_code="DUPLICATE_ACTIVE_ENTRY",
         )
     if visitor.status != VisitorStatus.APPROVED:
         raise ApiError(
@@ -215,7 +307,7 @@ def record_visitor_entry(
         action="visitor_gate_entry",
         entity_type="visitor",
         entity_id=visitor_id,
-        metadata={"event_type": "entry"},
+        metadata={"event_type": "entry", "entry_reference": visitor.entry_reference},
         access_token=access_token,
     )
     for host_resident_id in repo.list_resident_ids_for_apartment(visitor.host_apartment_id, access_token):
@@ -224,7 +316,7 @@ def record_visitor_entry(
             recipient_id=host_resident_id,
             event_type="visitor_checked_in",
             title="Visitor checked in at gate",
-            body=f"{visitor.visitor_name} entered the community.",
+            body=f"{visitor.visitor_name} entered the community ({visitor.entry_reference or 'verified pass'}).",
             access_token=access_token,
         )
     return log

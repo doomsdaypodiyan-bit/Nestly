@@ -722,3 +722,163 @@ CREATE POLICY "community_contacts_insert_admin"
     ON public.community_contacts FOR INSERT
     TO authenticated
     WITH CHECK (public.current_user_role() = 'admin');
+
+-- =====================================================================
+-- Security Management Portal Extensions (009 + 010)
+-- =====================================================================
+
+ALTER TABLE public.visitors
+    ADD COLUMN IF NOT EXISTS mobile_number TEXT,
+    ADD COLUMN IF NOT EXISTS visitor_category TEXT NOT NULL DEFAULT 'guest'
+        CHECK (visitor_category IN ('guest', 'delivery', 'cab', 'service_provider', 'other')),
+    ADD COLUMN IF NOT EXISTS resident_name TEXT,
+    ADD COLUMN IF NOT EXISTS vehicle_number TEXT,
+    ADD COLUMN IF NOT EXISTS photo_url TEXT,
+    ADD COLUMN IF NOT EXISTS entry_reference TEXT,
+    ADD COLUMN IF NOT EXISTS checked_in_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS checked_out_at TIMESTAMPTZ;
+
+UPDATE public.visitors
+SET entry_reference = 'NST-' || upper(substr(replace(id::text, '-', ''), 1, 6))
+WHERE entry_reference IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_visitors_entry_reference
+    ON public.visitors(entry_reference)
+    WHERE entry_reference IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_visitors_category ON public.visitors(visitor_category);
+
+CREATE TABLE IF NOT EXISTS public.deliveries (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    apartment_id UUID NOT NULL REFERENCES public.apartments(id) ON DELETE RESTRICT,
+    resident_name TEXT,
+    delivery_type TEXT NOT NULL DEFAULT 'courier'
+        CHECK (delivery_type IN ('food', 'grocery', 'courier', 'medicine', 'other')),
+    vendor_or_carrier TEXT NOT NULL,
+    courier_name TEXT NOT NULL,
+    courier_mobile TEXT,
+    tracking_reference TEXT,
+    notes TEXT,
+    status TEXT NOT NULL DEFAULT 'at_gate'
+        CHECK (status IN ('at_gate', 'notified', 'collected', 'returned')),
+    recorded_by UUID NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    collected_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_deliveries_apartment_id ON public.deliveries(apartment_id);
+CREATE INDEX IF NOT EXISTS idx_deliveries_received_at ON public.deliveries(received_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.security_alerts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    title TEXT NOT NULL CHECK (char_length(trim(title)) >= 3),
+    description TEXT NOT NULL CHECK (char_length(trim(description)) >= 5),
+    alert_type TEXT NOT NULL DEFAULT 'suspicious_activity'
+        CHECK (alert_type IN ('suspicious_activity', 'emergency', 'unauthorized_entry', 'fire_safety', 'other')),
+    severity TEXT NOT NULL DEFAULT 'high'
+        CHECK (severity IN ('low', 'medium', 'high', 'critical')),
+    location TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'acknowledged', 'resolved')),
+    reported_by UUID NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+    resolved_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    resolved_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_security_alerts_created_at
+    ON public.security_alerts(created_at DESC);
+
+ALTER TABLE public.deliveries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.security_alerts ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "deliveries_select_own_or_staff" ON public.deliveries;
+CREATE POLICY "deliveries_select_own_or_staff"
+    ON public.deliveries FOR SELECT
+    TO authenticated
+    USING (
+        public.current_user_role() IN ('security', 'admin')
+        OR public.is_active_resident(apartment_id)
+    );
+
+DROP POLICY IF EXISTS "deliveries_insert_staff" ON public.deliveries;
+CREATE POLICY "deliveries_insert_staff"
+    ON public.deliveries FOR INSERT
+    TO authenticated
+    WITH CHECK (public.current_user_role() IN ('security', 'admin'));
+
+DROP POLICY IF EXISTS "deliveries_update_own_or_staff" ON public.deliveries;
+CREATE POLICY "deliveries_update_own_or_staff"
+    ON public.deliveries FOR UPDATE
+    TO authenticated
+    USING (
+        public.current_user_role() IN ('security', 'admin')
+        OR public.is_active_resident(apartment_id)
+    );
+
+DROP POLICY IF EXISTS "security_alerts_select_staff" ON public.security_alerts;
+CREATE POLICY "security_alerts_select_staff"
+    ON public.security_alerts FOR SELECT
+    TO authenticated
+    USING (public.current_user_role() IN ('security', 'admin'));
+
+DROP POLICY IF EXISTS "security_alerts_insert_staff" ON public.security_alerts;
+CREATE POLICY "security_alerts_insert_staff"
+    ON public.security_alerts FOR INSERT
+    TO authenticated
+    WITH CHECK (public.current_user_role() IN ('security', 'admin'));
+
+DROP POLICY IF EXISTS "security_alerts_update_staff" ON public.security_alerts;
+CREATE POLICY "security_alerts_update_staff"
+    ON public.security_alerts FOR UPDATE
+    TO authenticated
+    USING (public.current_user_role() IN ('security', 'admin'));
+
+-- =====================================================================
+-- Facility Booking Management Extensions (011)
+-- =====================================================================
+
+ALTER TABLE public.facilities
+    ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'clubhouse',
+    ADD COLUMN IF NOT EXISTS location TEXT NOT NULL DEFAULT 'Community Amenity Wing',
+    ADD COLUMN IF NOT EXISTS image_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS booking_charge NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+    ADD COLUMN IF NOT EXISTS booking_rules TEXT NOT NULL DEFAULT 'Please vacate the facility on time and leave the space clean.',
+    ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS max_advance_days INT NOT NULL DEFAULT 30,
+    ADD COLUMN IF NOT EXISTS min_cancel_hours INT NOT NULL DEFAULT 2,
+    ADD COLUMN IF NOT EXISTS blocked_dates JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE public.bookings
+    ADD COLUMN IF NOT EXISTS participants_count INT NOT NULL DEFAULT 1 CHECK (participants_count > 0),
+    ADD COLUMN IF NOT EXISTS booking_reference TEXT,
+    ADD COLUMN IF NOT EXISTS approval_note TEXT,
+    ADD COLUMN IF NOT EXISTS reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
+
+UPDATE public.bookings
+SET booking_reference = 'BKG-' || upper(substr(replace(id::text, '-', ''), 1, 6))
+WHERE booking_reference IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_booking_reference
+    ON public.bookings(booking_reference)
+    WHERE booking_reference IS NOT NULL;
+
+ALTER TABLE public.bookings DROP CONSTRAINT IF EXISTS bookings_status_check;
+ALTER TABLE public.bookings
+    ADD CONSTRAINT bookings_status_check
+    CHECK (status IN ('pending_approval', 'confirmed', 'rejected', 'cancelled', 'completed'));
+
+ALTER TABLE public.bookings DROP CONSTRAINT IF EXISTS excl_bookings_no_overlap;
+ALTER TABLE public.bookings
+    ADD CONSTRAINT excl_bookings_no_overlap EXCLUDE USING gist (
+        facility_id WITH =,
+        tstzrange(start_at, end_at, '[)') WITH &&
+    ) WHERE (status IN ('confirmed', 'pending_approval'));
+
+DROP POLICY IF EXISTS "facilities_manage_admin" ON public.facilities;
+CREATE POLICY "facilities_manage_admin"
+    ON public.facilities FOR ALL
+    TO authenticated
+    USING (public.current_user_role() = 'admin')
+    WITH CHECK (public.current_user_role() = 'admin');
