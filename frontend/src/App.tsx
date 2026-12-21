@@ -48,7 +48,9 @@ import {
   fetchFacilities,
   fetchFamilyMembers,
   fetchGroceryRequests,
+  fetchGroupCampaigns,
   fetchGroupOrders,
+  fetchMarketplaceOrders,
   fetchNotifications,
   fetchResidentActivity,
   fetchResidentDashboard,
@@ -71,7 +73,9 @@ import type {
   Facility,
   FamilyMember,
   GroceryRequest,
+  GroupCampaign,
   GroupOrder,
+  MarketplaceOrder,
   NotificationItem,
   ResidentActivityItem,
   ResidentDashboardSummary,
@@ -168,6 +172,8 @@ export function App() {
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>([])
   const [visitors, setVisitors] = useState<Visitor[]>([])
   const [groceryRequests, setGroceryRequests] = useState<GroceryRequest[]>([])
+  const [marketplaceOrders, setMarketplaceOrders] = useState<MarketplaceOrder[]>([])
+  const [groupCampaigns, setGroupCampaigns] = useState<GroupCampaign[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
   const [groupOrders, setGroupOrders] = useState<GroupOrder[]>([])
   const [facilities, setFacilities] = useState<Facility[]>([])
@@ -204,6 +210,8 @@ export function App() {
         setVisitors([])
         setWorkOrders([])
         setGroceryRequests([])
+        setMarketplaceOrders([])
+        setGroupCampaigns([])
         setGroupOrders([])
         setBookings([])
         setNotifications([])
@@ -252,6 +260,8 @@ export function App() {
       if (actor.role === 'resident' || actor.role === 'admin') {
         tasks.push(fetchComplaints(token).then((r) => setComplaints(r.items)))
         tasks.push(fetchGroceryRequests(token).then((r) => setGroceryRequests(r.items)))
+        tasks.push(fetchMarketplaceOrders(token).then(setMarketplaceOrders))
+        tasks.push(fetchGroupCampaigns(token).then(setGroupCampaigns))
         tasks.push(fetchVendors(token).then(setVendors))
         tasks.push(fetchGroupOrders(token).then(setGroupOrders))
         tasks.push(fetchFacilities(token, actor.role === 'admin').then(setFacilities))
@@ -633,6 +643,8 @@ export function App() {
               bookings={bookings}
               groceryRequests={groceryRequests}
               groupOrders={groupOrders}
+              marketplaceOrders={marketplaceOrders}
+              groupCampaigns={groupCampaigns}
               loading={loadingDomain}
               error={null}
               onRefresh={() => void refreshRoleData(accessToken, user)}

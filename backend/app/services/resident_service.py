@@ -9,6 +9,7 @@ from app.schemas.auth import CurrentUserResponse, UserRole
 from app.schemas.complaint import ComplaintStatus
 from app.schemas.facility import BookingStatus
 from app.schemas.grocery import GroceryRequestStatus
+from app.schemas.grocery_marketplace import MarketplaceOrderStatus
 from app.schemas.resident import (
     CommunityContactCreate,
     CommunityContactResponse,
@@ -190,6 +191,10 @@ def get_resident_dashboard(
         offset=0,
         access_token=access_token,
     )
+    marketplace_orders = repo.list_grocery_orders(
+        resident_id=scoped_resident,
+        access_token=access_token,
+    )
     notices = repo.list_community_notices(access_token)
     notifications = repo.list_notifications(actor.id, limit=50, access_token=access_token)
 
@@ -204,6 +209,17 @@ def get_resident_dashboard(
         g
         for g in groceries
         if g.status in (GroceryRequestStatus.OPEN, GroceryRequestStatus.AGGREGATED)
+    ]
+    active_market_orders = [
+        o
+        for o in marketplace_orders
+        if o.status
+        in {
+            MarketplaceOrderStatus.ORDER_PLACED,
+            MarketplaceOrderStatus.CONFIRMED,
+            MarketplaceOrderStatus.PROCESSING,
+            MarketplaceOrderStatus.READY_FOR_DELIVERY,
+        }
     ]
 
     now = datetime.now(timezone.utc)
@@ -242,7 +258,7 @@ def get_resident_dashboard(
 
     return ResidentDashboardSummary(
         total_family_members=len(family),
-        active_service_requests=len(pending_complaints) + len(open_groceries),
+        active_service_requests=len(pending_complaints) + len(open_groceries) + len(active_market_orders),
         pending_maintenance_complaints=len(pending_complaints),
         upcoming_bookings=len(upcoming),
         unread_notifications=sum(1 for n in notifications if n.read_at is None),
@@ -286,6 +302,10 @@ def get_resident_activity(
         access_token=access_token,
     )
     orders = repo.list_group_orders(resident_id=scoped_resident, access_token=access_token)
+    marketplace_orders = repo.list_grocery_orders(
+        resident_id=scoped_resident, access_token=access_token
+    )
+    campaigns = repo.list_group_campaigns(access_token=access_token)
     apt_ids = [apt.id for apt in actor.apartments] if actor.role == UserRole.RESIDENT else None
     visitors, _ = repo.list_visitors(
         host_apartment_ids=apt_ids,
@@ -293,6 +313,11 @@ def get_resident_activity(
         limit=50,
         offset=0,
         access_token=access_token,
+    )
+    deliveries = (
+        repo.list_deliveries(apartment_ids=apt_ids, limit=30, access_token=access_token)
+        if apt_ids is None or len(apt_ids) > 0
+        else []
     )
 
     items: list[ResidentActivityItem] = []
@@ -359,6 +384,53 @@ def get_resident_activity(
                 status=v.status.value,
                 timestamp=_ensure_utc(v.created_at),
                 metadata={"apartment": v.apartment_label},
+            )
+        )
+
+    for mo in marketplace_orders:
+        items.append(
+            ResidentActivityItem(
+                id=f"morder-{mo.id}",
+                activity_type="grocery_order",
+                title=f"Grocery Order {mo.order_reference}",
+                description=f"{len(mo.items)} item(s) · ${mo.total_price:.2f} ({mo.fulfillment_type.value})",
+                status=mo.status.value,
+                timestamp=_ensure_utc(mo.created_at),
+                metadata={"order_reference": mo.order_reference, "total_price": mo.total_price},
+            )
+        )
+
+    for camp in campaigns:
+        my_part = next((p for p in camp.participants if p.resident_id == actor.id), None)
+        if actor.role == UserRole.RESIDENT and my_part is None:
+            continue
+        desc = (
+            f"Your share: {my_part.quantity} {camp.unit} (~${my_part.estimated_cost:.2f})"
+            if my_part
+            else f"{camp.current_quantity}/{camp.target_quantity} {camp.unit} pledged"
+        )
+        items.append(
+            ResidentActivityItem(
+                id=f"campaign-{camp.id}",
+                activity_type="group_campaign",
+                title=f"Group Buy {camp.campaign_reference}: {camp.product_name or camp.title}",
+                description=desc,
+                status=camp.status.value,
+                timestamp=_ensure_utc(my_part.joined_at if my_part else camp.created_at),
+                metadata={"campaign_reference": camp.campaign_reference},
+            )
+        )
+
+    for dlv in deliveries:
+        items.append(
+            ResidentActivityItem(
+                id=f"delivery-{dlv.id}",
+                activity_type="delivery",
+                title=f"Gate Delivery: {dlv.vendor_or_carrier}",
+                description=f"{dlv.delivery_type.value.title()} courier ({dlv.courier_name})",
+                status=dlv.status.value,
+                timestamp=_ensure_utc(dlv.received_at),
+                metadata={"apartment": dlv.apartment_label},
             )
         )
 

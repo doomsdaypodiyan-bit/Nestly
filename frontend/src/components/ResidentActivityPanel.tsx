@@ -3,17 +3,27 @@ import {
   Activity,
   Calendar,
   DoorOpen,
+  Package,
   RefreshCw,
   ShoppingBasket,
   Wrench,
 } from 'lucide-react'
-import type { Booking, GroceryRequest, GroupOrder, ResidentActivityItem } from '../types/nestly'
+import type {
+  Booking,
+  GroceryRequest,
+  GroupCampaign,
+  GroupOrder,
+  MarketplaceOrder,
+  ResidentActivityItem,
+} from '../types/nestly'
 
 interface ResidentActivityPanelProps {
   activity: ResidentActivityItem[]
   bookings: Booking[]
   groceryRequests: GroceryRequest[]
   groupOrders: GroupOrder[]
+  marketplaceOrders?: MarketplaceOrder[]
+  groupCampaigns?: GroupCampaign[]
   loading: boolean
   error: string | null
   onRefresh: () => void
@@ -23,8 +33,11 @@ const TYPE_ICON: Record<string, typeof Activity> = {
   maintenance: Wrench,
   booking: Calendar,
   grocery_request: ShoppingBasket,
+  grocery_order: ShoppingBasket,
   group_order: ShoppingBasket,
+  group_campaign: ShoppingBasket,
   visitor: DoorOpen,
+  delivery: Package,
 }
 
 export function ResidentActivityPanel({
@@ -32,6 +45,8 @@ export function ResidentActivityPanel({
   bookings,
   groceryRequests,
   groupOrders,
+  marketplaceOrders = [],
+  groupCampaigns = [],
   loading,
   error,
   onRefresh,
@@ -43,7 +58,15 @@ export function ResidentActivityPanel({
   const filtered = activity.filter((item) => {
     if (filter === 'all') return true
     if (filter === 'grocery') {
-      return item.activity_type === 'grocery_request' || item.activity_type === 'group_order'
+      return (
+        item.activity_type === 'grocery_request' ||
+        item.activity_type === 'grocery_order' ||
+        item.activity_type === 'group_order' ||
+        item.activity_type === 'group_campaign'
+      )
+    }
+    if (filter === 'visitor') {
+      return item.activity_type === 'visitor' || item.activity_type === 'delivery'
     }
     return item.activity_type === filter
   })
@@ -183,10 +206,50 @@ export function ResidentActivityPanel({
             <ShoppingBasket className="h-4 w-4 text-emerald-600" />
             Grocery &amp; Group Order History
           </h2>
-          {groceryRequests.length === 0 && groupOrders.length === 0 ? (
+          {groceryRequests.length === 0 &&
+          groupOrders.length === 0 &&
+          marketplaceOrders.length === 0 &&
+          groupCampaigns.length === 0 ? (
             <p className="mt-4 text-xs text-slate-500">No grocery requests or group orders yet.</p>
           ) : (
             <ul className="mt-4 space-y-2">
+              {marketplaceOrders.map((mo) => (
+                <li
+                  key={mo.id}
+                  className="flex items-center justify-between rounded-xl border border-emerald-100 bg-emerald-50/50 px-3.5 py-2.5 text-xs"
+                >
+                  <div>
+                    <p className="font-semibold text-slate-900">
+                      {mo.order_reference} (${mo.total_price.toFixed(2)})
+                    </p>
+                    <p className="text-slate-500">
+                      {mo.items.length} item(s) · {mo.fulfillment_type}
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-white px-2.5 py-0.5 font-medium capitalize text-slate-700 shadow-xs">
+                    {mo.status.replace(/_/g, ' ')}
+                  </span>
+                </li>
+              ))}
+              {groupCampaigns.map((camp) => (
+                <li
+                  key={camp.id}
+                  className="flex items-center justify-between rounded-xl border border-indigo-100 bg-indigo-50/40 px-3.5 py-2.5 text-xs"
+                >
+                  <div>
+                    <p className="font-semibold text-slate-900">
+                      {camp.campaign_reference} · {camp.product_name ?? camp.title}
+                    </p>
+                    <p className="text-slate-500">
+                      {camp.current_quantity}/{camp.target_quantity} {camp.unit} @ $
+                      {camp.bulk_unit_price.toFixed(2)}
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-white px-2.5 py-0.5 font-medium capitalize text-slate-700 shadow-xs">
+                    {camp.status.replace(/_/g, ' ')}
+                  </span>
+                </li>
+              ))}
               {groupOrders.map((o) => (
                 <li
                   key={o.id}

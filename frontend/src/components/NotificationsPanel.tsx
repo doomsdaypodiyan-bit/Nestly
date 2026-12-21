@@ -33,13 +33,19 @@ export function NotificationsPanel({
       return evt.includes('work_order') || evt.includes('complaint')
     }
     if (categoryFilter === 'security') {
-      return evt.includes('visitor') || evt.includes('security')
+      return evt.includes('visitor') || evt.includes('security') || evt === 'delivery_arrived'
     }
     if (categoryFilter === 'bookings') {
       return evt.includes('booking')
     }
     if (categoryFilter === 'grocery') {
-      return evt.includes('group_order') || evt.includes('grocery')
+      return (
+        evt.includes('group_order') ||
+        evt.includes('grocery') ||
+        evt.includes('order_') ||
+        evt.includes('group_purchase') ||
+        evt === 'delivery_notification'
+      )
     }
     return true
   })
