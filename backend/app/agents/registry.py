@@ -562,10 +562,30 @@ class ToolRegistry:
         )
 
     def _create_booking(self, args, actor, settings, repo, access_token) -> ToolResult:
+        raw_fid = str(args.get("facility_id") or "")
+        facs = facility_service.list_facilities(repo, access_token)
+        try:
+            fac_uuid = UUID(raw_fid)
+        except ValueError:
+            matched = next(
+                (f for f in facs if raw_fid and raw_fid.lower() in f.name.lower()),
+                facs[0] if facs else None,
+            )
+            if matched is None:
+                return ToolResult(
+                    success=False,
+                    error_code="FACILITY_NOT_FOUND",
+                    message="No active facilities found for booking.",
+                )
+            fac_uuid = UUID(matched.id)
+
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        start_raw = str(args.get("start_at") or f"{tomorrow}T14:00:00+00:00")
+        end_raw = str(args.get("end_at") or f"{tomorrow}T15:00:00+00:00")
         payload = BookingCreate(
-            facility_id=UUID(str(args["facility_id"])),
-            start_at=datetime.fromisoformat(str(args["start_at"])),
-            end_at=datetime.fromisoformat(str(args["end_at"])),
+            facility_id=fac_uuid,
+            start_at=datetime.fromisoformat(start_raw),
+            end_at=datetime.fromisoformat(end_raw),
             purpose=args.get("purpose"),
         )
         booking = facility_service.create_booking(actor, payload, repo, access_token)

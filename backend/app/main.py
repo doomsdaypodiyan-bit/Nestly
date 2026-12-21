@@ -80,6 +80,27 @@ def create_app() -> FastAPI:
             content={"detail": detail, "error_code": "VALIDATION_ERROR"},
         )
 
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(
+        _request: Request, exc: Exception
+    ) -> JSONResponse:
+        msg = str(exc)
+        if "PGRST205" in msg or "Could not find the table" in msg:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={
+                    "detail": "Database schema is incomplete. Run supabase/apply_week2_to_week7.sql in Supabase SQL Editor.",
+                    "error_code": "DATABASE_MIGRATION_REQUIRED",
+                },
+            )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "detail": "An unexpected server error occurred.",
+                "error_code": "INTERNAL_ERROR",
+            },
+        )
+
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(complaints.router)

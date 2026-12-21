@@ -190,13 +190,18 @@ export function App() {
             .catch(() => setAuditLogs([])),
         )
       }
-      await Promise.all(tasks)
-    } catch (err) {
-      setDomainError(
-        err instanceof ApiClientError
-          ? err.message
-          : 'Some workspace data could not be loaded. Check Week 2 SQL migrations.',
+      const results = await Promise.allSettled(tasks)
+      const firstRejected = results.find(
+        (res): res is PromiseRejectedResult => res.status === 'rejected',
       )
+      if (firstRejected) {
+        const err = firstRejected.reason
+        setDomainError(
+          err instanceof ApiClientError
+            ? err.message
+            : 'Some workspace data could not be loaded. Run supabase/apply_week2_to_week7.sql in Supabase SQL Editor.',
+        )
+      }
     } finally {
       setLoadingDomain(false)
     }

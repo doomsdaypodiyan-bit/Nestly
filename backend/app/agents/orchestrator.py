@@ -92,7 +92,9 @@ class CommunityOrchestrator:
         # Try Gemini planner if configured; fall back deterministically if absent or error
         api_key = settings.gemini_api_key.strip()
         if api_key and "your-" not in api_key:
-            gemini_plan = self._try_gemini_plan(state.user_request, actor, api_key)
+            gemini_plan = self._try_gemini_plan(
+                state.user_request, actor, api_key, repo, access_token
+            )
             if gemini_plan is not None:
                 state.domain = gemini_plan["domain"]
                 state.specialist_agent = DOMAIN_TO_AGENT.get(state.domain, "orchestrator")
@@ -108,6 +110,8 @@ class CommunityOrchestrator:
         user_request: str,
         actor: CurrentUserResponse,
         api_key: str,
+        repo: DataRepository,
+        access_token: str | None = None,
     ) -> dict[str, Any] | None:
         try:
             from google import genai
@@ -115,10 +119,18 @@ class CommunityOrchestrator:
 
             client = genai.Client(api_key=api_key)
             allowed = ", ".join(self._registry.list_names())
+            today_iso = date.today().isoformat()
+            tomorrow_iso = (date.today() + timedelta(days=1)).isoformat()
+            try:
+                facs = repo.list_facilities(access_token)
+                fac_hint = ", ".join(f"{f.name}={f.id}" for f in facs) or "none"
+            except Exception:
+                fac_hint = "unavailable"
             system_msg = (
                 "You are Nestly's Community Orchestrator planner. "
                 "Route the request to one domain: maintenance, visitor, procurement, or facility. "
                 f"Pick 1-3 steps ONLY from these allowlisted tools: {allowed}. "
+                f"Today UTC date is {today_iso}; tomorrow is {tomorrow_iso}. Facilities: {fac_hint}. "
                 "IMPORTANT: AI cannot approve visitors or approve/commit group orders. "
                 "Return JSON: {\"domain\": str, \"intent\": str, \"steps\": [{\"tool\": str, \"args\": object}]}."
             )
@@ -397,7 +409,13 @@ class CommunityOrchestrator:
             )
 
             # Follow-up advisory classification when a complaint was just created
-            if tool_name == "create_complaint" and result.success and isinstance(result.data, dict):
+            has_next_classify = idx < len(state.plan) and state.plan[idx].get("tool") == "classify_complaint"
+            if (
+                tool_name == "create_complaint"
+                and not has_next_classify
+                and result.success
+                and isinstance(result.data, dict)
+            ):
                 cid = result.data.get("id")
                 if cid:
                     cls_res = self._registry.execute(
