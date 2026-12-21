@@ -1,31 +1,11 @@
-# Environment & secrets (never commit)
+node_modules/
 .env
 .env.*
 !.env.example
-**/.env
-**/.env.*
-!**/.env.example
-
-# Python / Backend
-backend/.venv/
 .venv/
+venv/
 __pycache__/
-*.py[cod]
-*$py.class
-.pytest_cache/
-.coverage
-htmlcov/
-
-# Node / Frontend
-frontend/node_modules/
-frontend/dist/
-frontend/.vite/
-*.tsbuildinfo
-npm-debug.log*
-
-# OS / Editor
-.DS_Store
-Thumbs.db
+*.pyc
+dist/
+build/
 .vscode/
-.idea/
-node_modules/
