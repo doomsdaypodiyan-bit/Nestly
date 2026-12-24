@@ -54,9 +54,20 @@ from app.schemas.grocery_marketplace import (
     MarketplaceOrderStatus,
 )
 from app.schemas.platform import (
+    AgentExecutionRecordResponse,
     AgentExecutionSummary,
+    AIAgentResponse,
+    ApprovalRequestResponse,
+    ApprovalRequestType,
+    ApprovalStatus,
     AuditLogResponse,
+    NotificationPreferenceResponse,
+    NotificationPreferenceUpdate,
     NotificationResponse,
+    WorkflowDefinitionResponse,
+    WorkflowExecutionResponse,
+    WorkflowExecutionStepResponse,
+    WorkflowStatus,
 )
 from app.schemas.resident import (
     CommunityContactResponse,
@@ -134,6 +145,12 @@ class InMemoryTestRepository:
     shopping_carts: dict[str, dict[str, float]] = field(default_factory=dict)
     grocery_orders: list[GroceryOrderResponse] = field(default_factory=list)
     group_campaigns: list[GroupCampaignResponse] = field(default_factory=list)
+    notification_preferences: dict[str, NotificationPreferenceResponse] = field(default_factory=dict)
+    ai_agents: list[AIAgentResponse] = field(default_factory=list)
+    agent_executions: list[AgentExecutionRecordResponse] = field(default_factory=list)
+    workflow_definitions: list[WorkflowDefinitionResponse] = field(default_factory=list)
+    workflow_executions: list[WorkflowExecutionResponse] = field(default_factory=list)
+    approval_requests: list[ApprovalRequestResponse] = field(default_factory=list)
 
     def get_user_profile(
         self, user_id: str, email: str | None, access_token: str | None = None
@@ -886,6 +903,10 @@ class InMemoryTestRepository:
         body: str,
         delivery_status: str = "sent",
         safe_error_details: str | None = None,
+        category: str = "general",
+        priority: str = "normal",
+        deep_link: str | None = None,
+        dedupe_key: str | None = None,
         access_token: str | None = None,
     ) -> NotificationResponse:
         notif = NotificationResponse(
@@ -893,6 +914,10 @@ class InMemoryTestRepository:
             recipient_id=recipient_id,
             channel=channel,
             event_type=event_type,
+            category=category,
+            priority=priority,
+            deep_link=deep_link,
+            dedupe_key=dedupe_key,
             title=title,
             body=body,
             delivery_status=delivery_status,
@@ -902,6 +927,14 @@ class InMemoryTestRepository:
         )
         self.notifications.insert(0, notif)
         return notif
+
+    def notification_exists_by_dedupe_key(
+        self, recipient_id: str, dedupe_key: str, access_token: str | None = None
+    ) -> bool:
+        return any(
+            n.recipient_id == recipient_id and n.dedupe_key == dedupe_key
+            for n in self.notifications
+        )
 
     def list_notifications(
         self, recipient_id: str, limit: int = 30, access_token: str | None = None
@@ -917,6 +950,40 @@ class InMemoryTestRepository:
                 self.notifications[idx] = updated
                 return updated
         return None
+
+    def mark_all_notifications_read(
+        self, recipient_id: str, access_token: str | None = None
+    ) -> int:
+        count = 0
+        now = datetime.now(timezone.utc)
+        for idx, n in enumerate(self.notifications):
+            if n.recipient_id == recipient_id and n.read_at is None:
+                self.notifications[idx] = n.model_copy(update={"read_at": now})
+                count += 1
+        return count
+
+    def get_notification_preferences(
+        self, user_id: str, access_token: str | None = None
+    ) -> NotificationPreferenceResponse:
+        return self.notification_preferences.get(
+            user_id, NotificationPreferenceResponse(user_id=user_id)
+        )
+
+    def upsert_notification_preferences(
+        self,
+        user_id: str,
+        payload: NotificationPreferenceUpdate,
+        access_token: str | None = None,
+    ) -> NotificationPreferenceResponse:
+        cur = self.get_notification_preferences(user_id)
+        updated = cur.model_copy(
+            update={
+                **payload.model_dump(exclude_none=True),
+                "updated_at": datetime.now(timezone.utc),
+            }
+        )
+        self.notification_preferences[user_id] = updated
+        return updated
 
     def record_audit_log(
         self,
@@ -1556,6 +1623,274 @@ class InMemoryTestRepository:
                 return updated
         return None
 
+    def list_ai_agents(
+        self, access_token: str | None = None
+    ) -> list[AIAgentResponse]:
+        return list(self.ai_agents)
+
+    def get_ai_agent(
+        self, agent_key: str, access_token: str | None = None
+    ) -> AIAgentResponse | None:
+        return next((a for a in self.ai_agents if a.agent_key == agent_key), None)
+
+    def set_ai_agent_enabled(
+        self, agent_key: str, enabled: bool, access_token: str | None = None
+    ) -> AIAgentResponse | None:
+        for idx, a in enumerate(self.ai_agents):
+            if a.agent_key == agent_key:
+                updated = a.model_copy(update={"enabled": enabled, "updated_at": datetime.now(timezone.utc)})
+                self.ai_agents[idx] = updated
+                return updated
+        return None
+
+    def record_agent_execution(
+        self,
+        execution_id: str,
+        actor_id: str,
+        actor_role: str,
+        domain: str,
+        specialist_agent: str,
+        intent: str,
+        trigger_event: str | None,
+        llm_mode: str,
+        approval_state: str,
+        exec_status: str,
+        summary: str,
+        duration_ms: int,
+        started_at: datetime,
+        finished_at: datetime,
+        access_token: str | None = None,
+    ) -> AgentExecutionRecordResponse:
+        rec = AgentExecutionRecordResponse(
+            id=str(uuid4()),
+            execution_id=execution_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            domain=domain,
+            specialist_agent=specialist_agent,
+            intent=intent,
+            trigger_event=trigger_event,
+            llm_mode=llm_mode,
+            approval_state=approval_state,
+            status=exec_status,
+            summary=summary,
+            duration_ms=duration_ms,
+            started_at=started_at,
+            finished_at=finished_at,
+        )
+        self.agent_executions.insert(0, rec)
+        return rec
+
+    def list_agent_executions(
+        self,
+        actor_id: str | None = None,
+        limit: int = 60,
+        access_token: str | None = None,
+    ) -> list[AgentExecutionRecordResponse]:
+        rows = self.agent_executions
+        if actor_id:
+            rows = [r for r in rows if r.actor_id == actor_id]
+        return rows[:limit]
+
+    def list_workflow_definitions(
+        self, access_token: str | None = None
+    ) -> list[WorkflowDefinitionResponse]:
+        return list(self.workflow_definitions)
+
+    def get_workflow_execution_by_idempotency(
+        self, idempotency_key: str, access_token: str | None = None
+    ) -> WorkflowExecutionResponse | None:
+        return next(
+            (w for w in self.workflow_executions if w.idempotency_key == idempotency_key),
+            None,
+        )
+
+    def create_workflow_execution(
+        self,
+        workflow_id: str | None,
+        workflow_key: str,
+        trigger_event: str,
+        entity_type: str,
+        entity_id: str,
+        actor_id: str,
+        idempotency_key: str | None,
+        max_retries: int,
+        context: dict[str, Any],
+        access_token: str | None = None,
+    ) -> WorkflowExecutionResponse:
+        now = datetime.now(timezone.utc)
+        wf = WorkflowExecutionResponse(
+            id=str(uuid4()),
+            workflow_id=workflow_id,
+            workflow_key=workflow_key,
+            trigger_event=trigger_event,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            actor_id=actor_id,
+            idempotency_key=idempotency_key,
+            status=WorkflowStatus.RUNNING,
+            retry_count=0,
+            max_retries=max_retries,
+            context=context,
+            started_at=now,
+            created_at=now,
+            steps=[],
+        )
+        self.workflow_executions.insert(0, wf)
+        return wf
+
+    def update_workflow_execution(
+        self,
+        execution_id: str,
+        new_status: WorkflowStatus,
+        retry_count: int | None = None,
+        error_message: str | None = None,
+        finished: bool = False,
+        access_token: str | None = None,
+    ) -> WorkflowExecutionResponse | None:
+        for idx, w in enumerate(self.workflow_executions):
+            if w.id == execution_id:
+                updates: dict[str, Any] = {
+                    "status": new_status,
+                    "error_message": error_message,
+                }
+                if retry_count is not None:
+                    updates["retry_count"] = retry_count
+                if finished:
+                    updates["finished_at"] = datetime.now(timezone.utc)
+                updated = w.model_copy(update=updates)
+                self.workflow_executions[idx] = updated
+                return updated
+        return None
+
+    def list_workflow_executions(
+        self,
+        actor_id: str | None = None,
+        limit: int = 60,
+        access_token: str | None = None,
+    ) -> list[WorkflowExecutionResponse]:
+        rows = self.workflow_executions
+        if actor_id:
+            rows = [w for w in rows if w.actor_id == actor_id]
+        return rows[:limit]
+
+    def get_workflow_execution_by_id(
+        self, execution_id: str, access_token: str | None = None
+    ) -> WorkflowExecutionResponse | None:
+        return next((w for w in self.workflow_executions if w.id == execution_id), None)
+
+    def create_workflow_step(
+        self,
+        workflow_execution_id: str,
+        step_order: int,
+        step_name: str,
+        action_type: str,
+        agent_key: str | None,
+        tool_name: str | None,
+        step_status: str,
+        input_summary: dict[str, Any],
+        output_summary: dict[str, Any],
+        error_message: str | None = None,
+        duration_ms: int = 0,
+        finished: bool = True,
+        access_token: str | None = None,
+    ) -> WorkflowExecutionStepResponse:
+        now = datetime.now(timezone.utc)
+        st = WorkflowExecutionStepResponse(
+            id=str(uuid4()),
+            workflow_execution_id=workflow_execution_id,
+            step_order=step_order,
+            step_name=step_name,
+            action_type=action_type,
+            agent_key=agent_key,
+            tool_name=tool_name,
+            status=step_status,
+            input_summary=input_summary,
+            output_summary=output_summary,
+            error_message=error_message,
+            duration_ms=duration_ms,
+            started_at=now,
+            finished_at=now if finished else None,
+        )
+        for idx, w in enumerate(self.workflow_executions):
+            if w.id == workflow_execution_id:
+                self.workflow_executions[idx] = w.model_copy(update={"steps": [*w.steps, st]})
+                break
+        return st
+
+    def create_approval_request(
+        self,
+        workflow_execution_id: str | None,
+        request_type: ApprovalRequestType,
+        entity_type: str,
+        entity_id: str,
+        title: str,
+        description: str,
+        requested_by: str | None,
+        assigned_role: str,
+        target_user_id: str | None,
+        metadata: dict[str, Any] | None = None,
+        access_token: str | None = None,
+    ) -> ApprovalRequestResponse:
+        ap = ApprovalRequestResponse(
+            id=str(uuid4()),
+            workflow_execution_id=workflow_execution_id,
+            request_type=request_type,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            title=title,
+            description=description,
+            requested_by=requested_by,
+            assigned_role=assigned_role,
+            target_user_id=target_user_id,
+            status=ApprovalStatus.PENDING,
+            metadata=metadata or {},
+            created_at=datetime.now(timezone.utc),
+        )
+        self.approval_requests.insert(0, ap)
+        return ap
+
+    def list_approval_requests(
+        self,
+        assigned_role: str | None = None,
+        target_user_id: str | None = None,
+        limit: int = 60,
+        access_token: str | None = None,
+    ) -> list[ApprovalRequestResponse]:
+        rows = self.approval_requests
+        if assigned_role:
+            rows = [a for a in rows if a.assigned_role == assigned_role]
+        if target_user_id:
+            rows = [a for a in rows if a.target_user_id == target_user_id]
+        return rows[:limit]
+
+    def get_approval_request_by_id(
+        self, approval_id: str, access_token: str | None = None
+    ) -> ApprovalRequestResponse | None:
+        return next((a for a in self.approval_requests if a.id == approval_id), None)
+
+    def decide_approval_request(
+        self,
+        approval_id: str,
+        decision: ApprovalStatus,
+        decided_by: str,
+        note: str | None = None,
+        access_token: str | None = None,
+    ) -> ApprovalRequestResponse | None:
+        for idx, a in enumerate(self.approval_requests):
+            if a.id == approval_id:
+                updated = a.model_copy(
+                    update={
+                        "status": decision,
+                        "decision_note": note,
+                        "decided_by": decided_by,
+                        "decided_at": datetime.now(timezone.utc),
+                    }
+                )
+                self.approval_requests[idx] = updated
+                return updated
+        return None
+
 
 class FakeTokenVerifier:
     """Maps static test tokens to verified user identities."""
@@ -1785,6 +2120,26 @@ def test_repo() -> InMemoryTestRepository:
                 reserved_quantity=0.0,
                 active=True,
             ),
+        ],
+        ai_agents=[
+            AIAgentResponse(id=str(uuid4()), agent_key="resident_agent", display_name="Resident Agent", domain="resident", enabled=True, responsibilities=["Resident profile, bookings & orders"]),
+            AIAgentResponse(id=str(uuid4()), agent_key="security_agent", display_name="Security Agent", domain="visitor", enabled=True, responsibilities=["Visitor registration, anomalies & incidents"]),
+            AIAgentResponse(id=str(uuid4()), agent_key="booking_agent", display_name="Booking Agent", domain="facility", enabled=True, responsibilities=["Facility discovery, availability & reservations"]),
+            AIAgentResponse(id=str(uuid4()), agent_key="grocery_agent", display_name="Grocery Agent", domain="procurement", enabled=True, responsibilities=["Demand analysis & bulk group purchasing"]),
+            AIAgentResponse(id=str(uuid4()), agent_key="maintenance_agent", display_name="Maintenance Agent", domain="maintenance", enabled=True, responsibilities=["Triage complaints & assign technicians"]),
+            AIAgentResponse(id=str(uuid4()), agent_key="notification_agent", display_name="Notification Agent", domain="notification", enabled=True, responsibilities=["Multi-channel alerts & deduplication"]),
+        ],
+        workflow_definitions=[
+            WorkflowDefinitionResponse(id=str(uuid4()), workflow_key="visitor_registered_wf", name="Visitor Registration & Host Approval", trigger_event="visitor_registered", agent_key="security_agent", enabled=True, max_retries=2),
+            WorkflowDefinitionResponse(id=str(uuid4()), workflow_key="visitor_approved_wf", name="Visitor Approval Gate Notification", trigger_event="visitor_approved", agent_key="security_agent", enabled=True, max_retries=2),
+            WorkflowDefinitionResponse(id=str(uuid4()), workflow_key="booking_created_wf", name="Booking Confirmation & Reminder", trigger_event="booking_created", agent_key="booking_agent", enabled=True, max_retries=2),
+            WorkflowDefinitionResponse(id=str(uuid4()), workflow_key="booking_cancelled_wf", name="Booking Cancellation Cleanup", trigger_event="booking_cancelled", agent_key="booking_agent", enabled=True, max_retries=2),
+            WorkflowDefinitionResponse(id=str(uuid4()), workflow_key="grocery_order_placed_wf", name="Grocery Order Fulfillment", trigger_event="grocery_order_placed", agent_key="grocery_agent", enabled=True, max_retries=2),
+            WorkflowDefinitionResponse(id=str(uuid4()), workflow_key="group_purchase_target_reached_wf", name="Group Buy Bulk Approval Checkpoint", trigger_event="group_purchase_target_reached", agent_key="grocery_agent", enabled=True, max_retries=2),
+            WorkflowDefinitionResponse(id=str(uuid4()), workflow_key="complaint_submitted_wf", name="Complaint Triage & Technician Suggestion", trigger_event="complaint_submitted", agent_key="maintenance_agent", enabled=True, max_retries=2),
+            WorkflowDefinitionResponse(id=str(uuid4()), workflow_key="ticket_assigned_wf", name="Technician Dispatch Notification", trigger_event="ticket_assigned", agent_key="maintenance_agent", enabled=True, max_retries=2),
+            WorkflowDefinitionResponse(id=str(uuid4()), workflow_key="ticket_completed_wf", name="Maintenance Completion Confirmation", trigger_event="ticket_completed", agent_key="maintenance_agent", enabled=True, max_retries=2),
+            WorkflowDefinitionResponse(id=str(uuid4()), workflow_key="emergency_incident_reported_wf", name="Emergency Incident Escalation", trigger_event="emergency_incident_reported", agent_key="security_agent", enabled=True, max_retries=2),
         ],
     )
 

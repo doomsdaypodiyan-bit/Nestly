@@ -17,7 +17,9 @@ from app.schemas.complaint import (
     ComplaintStatus,
     ComplaintUpdate,
 )
+from app.schemas.platform import WorkflowTriggerEvent
 from app.services.common import require_roles, resolve_resident_apartment
+from app.services.workflow_service import dispatch_domain_event
 from app.services.notification_service import send_safe_notification
 
 
@@ -39,7 +41,7 @@ def submit_complaint(
         repo=repo,
         access_token=access_token,
     )
-    return repo.create_complaint(
+    created = repo.create_complaint(
         resident_id=actor.id,
         apartment_id=apartment_id,
         category=payload.category,
@@ -48,6 +50,22 @@ def submit_complaint(
         image_urls=payload.image_urls,
         access_token=access_token,
     )
+    dispatch_domain_event(
+        actor=actor,
+        trigger_event=WorkflowTriggerEvent.COMPLAINT_SUBMITTED,
+        entity_type="complaint",
+        entity_id=created.id,
+        repo=repo,
+        context={
+            "category": created.category.value,
+            "priority": created.priority.value,
+            "notify_recipient_id": actor.id,
+            "notify_title": "Maintenance Complaint Logged",
+            "notify_body": f"Your {created.category.value} request has been queued for triage.",
+        },
+        access_token=access_token,
+    )
+    return created
 
 
 def list_permitted_complaints(

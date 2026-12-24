@@ -1,6 +1,7 @@
 import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
   AlertCircle,
+  Bot,
   Camera,
   CheckCircle2,
   DoorOpen,
@@ -10,7 +11,13 @@ import {
   ShieldAlert,
   RefreshCw,
 } from 'lucide-react'
-import { ApiClientError, decideVisitor, logVisitorGateEvent, registerVisitor } from '../lib/api'
+import {
+  ApiClientError,
+  decideVisitor,
+  executeAgent,
+  logVisitorGateEvent,
+  registerVisitor,
+} from '../lib/api'
 import { compressImageFileToDataUrl } from '../lib/imageUtils'
 import type {
   ApartmentRecord,
@@ -79,6 +86,20 @@ export function VisitorsPanel({
   const [submitting, setSubmitting] = useState(false)
   const [actionBusyId, setActionBusyId] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null)
+  const [aiScanBusy, setAiScanBusy] = useState(false)
+  const [aiScanResult, setAiScanResult] = useState<string | null>(null)
+
+  async function handleAnomalyScan() {
+    setAiScanBusy(true)
+    try {
+      const res = await executeAgent(accessToken, 'Check visitor anomalies at the gate')
+      setAiScanResult(`[${res.specialist_agent}] ${res.final_response}`)
+    } catch (err) {
+      setAiScanResult(err instanceof ApiClientError ? err.message : 'Anomaly scan failed.')
+    } finally {
+      setAiScanBusy(false)
+    }
+  }
 
   const selectedApt = apartmentId || apartments[0]?.id || ''
   const canRegister = user.role === 'resident' || user.role === 'security' || user.role === 'admin'
@@ -217,10 +238,32 @@ export function VisitorsPanel({
 
       {canRegister && (
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="text-base font-semibold text-slate-900">Register Visitor</h2>
-          <p className="mt-1 text-xs text-slate-500">
-            Creates a unique entry reference and sends an instant approval alert to unit residents.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">Register Visitor</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Creates a unique entry reference and sends an instant approval alert to unit
+                residents.
+              </p>
+            </div>
+            {(user.role === 'security' || user.role === 'admin') && (
+              <button
+                type="button"
+                disabled={aiScanBusy}
+                onClick={() => void handleAnomalyScan()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+              >
+                <Bot className="h-3.5 w-3.5" />
+                {aiScanBusy ? 'Scanning...' : 'Security Agent Anomaly Scan'}
+              </button>
+            )}
+          </div>
+
+          {aiScanResult && (
+            <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-2.5 text-xs text-indigo-900">
+              {aiScanResult}
+            </div>
+          )}
 
           {feedback && (
             <div

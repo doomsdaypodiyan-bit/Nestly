@@ -18,10 +18,13 @@ from app.schemas.complaint import (
     ComplaintPriority,
     ConfirmResolutionRequest,
     WorkOrderCreate,
+    WorkOrderStatus,
+    WorkOrderStatusUpdate,
 )
 from app.schemas.facility import BookingCreate
 from app.schemas.grocery import GroceryRequestCreate, GroupOrderProposeRequest
-from app.schemas.grocery_marketplace import GroupCampaignJoinRequest
+from app.schemas.grocery_marketplace import GroupCampaignCreate, GroupCampaignJoinRequest
+from app.schemas.security_ops import AlertSeverity, AlertType, SecurityAlertCreate
 from app.schemas.visitor import VisitorCreate
 from app.services import (
     complaint_service,
@@ -29,6 +32,9 @@ from app.services import (
     grocery_marketplace_service,
     grocery_service,
     maintenance_service,
+    notification_service,
+    resident_service,
+    security_service,
     visitor_service,
 )
 
@@ -138,6 +144,35 @@ class ToolRegistry:
         return result
 
     def _register_defaults(self) -> None:
+        # --- Resident & Notification tools ---
+        self.register(
+            ToolDefinition(
+                name="get_resident_profile",
+                domain="resident",
+                is_write=False,
+                description="Retrieve authorized resident profile, apartments, family count, and dashboard summary.",
+                handler=self._get_resident_profile,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="get_community_overview",
+                domain="resident",
+                is_write=False,
+                description="Retrieve active community notices, upcoming events, and emergency contacts.",
+                handler=self._get_community_overview,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="notify_resident",
+                domain="notification",
+                is_write=True,
+                description="Send a deduplicated notification to an authorized recipient (staff or self).",
+                handler=self._notify_resident,
+            )
+        )
+
         # --- Maintenance tools ---
         self.register(
             ToolDefinition(
@@ -193,6 +228,24 @@ class ToolRegistry:
                 handler=self._verify_resolution,
             )
         )
+        self.register(
+            ToolDefinition(
+                name="create_maintenance_ticket",
+                domain="maintenance",
+                is_write=True,
+                description="Create a validated maintenance complaint ticket with rule-based priority.",
+                handler=self._create_complaint,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="update_ticket_status",
+                domain="maintenance",
+                is_write=True,
+                description="Update work order ticket progress (assigned technician or admin).",
+                handler=self._update_ticket_status,
+            )
+        )
 
         # --- Visitor tools (NO AI approval tool allowed!) ---
         self.register(
@@ -220,6 +273,33 @@ class ToolRegistry:
                 is_write=True,
                 description="Register a pending visitor and notify host resident for approval.",
                 handler=self._register_visitor,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="create_visitor_request",
+                domain="visitor",
+                is_write=True,
+                description="Create a visitor entry approval request for the host apartment.",
+                handler=self._register_visitor,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="check_visitor_anomalies",
+                domain="visitor",
+                is_write=False,
+                description="Analyze visitor records with deterministic rules to flag expired checked-in or repeated rejected passes.",
+                handler=self._check_visitor_anomalies,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="report_security_incident",
+                domain="visitor",
+                is_write=True,
+                description="Create a security incident alert and notify administrators (security/admin only).",
+                handler=self._report_security_incident,
             )
         )
 
@@ -294,6 +374,24 @@ class ToolRegistry:
                 is_write=True,
                 description="Join an open community group purchase campaign at deterministic bulk pricing.",
                 handler=self._join_group_purchase,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="create_group_campaign",
+                domain="procurement",
+                is_write=True,
+                description="Launch a community bulk purchase campaign (admin only).",
+                handler=self._create_group_campaign,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="calculate_bulk_quantity",
+                domain="procurement",
+                is_write=False,
+                description="Compute combined bulk grocery quantities across residents deterministically.",
+                handler=self._calculate_group_quantity,
             )
         )
 
@@ -699,4 +797,140 @@ class ToolRegistry:
             success=True,
             data=cancelled.model_dump(mode="json"),
             message=f"Booking {cancelled.id[:8]} cancelled.",
+        )
+
+    def _get_resident_profile(self, args, actor, settings, repo, access_token) -> ToolResult:
+        if actor.role.value == "resident":
+            dash = resident_service.get_resident_dashboard(actor, repo, access_token)
+            return ToolResult(
+                success=True,
+                data={
+                    "profile": actor.model_dump(mode="json"),
+                    "dashboard": dash.model_dump(mode="json"),
+                },
+                message=(
+                    f"Profile loaded for {actor.display_name} ({len(actor.apartments)} unit(s), "
+                    f"{dash.total_family_members} family member(s), {dash.upcoming_bookings} upcoming booking(s))."
+                ),
+            )
+        return ToolResult(
+            success=True,
+            data={"profile": actor.model_dump(mode="json")},
+            message=f"Loaded authenticated {actor.role.value} profile for {actor.display_name}.",
+        )
+
+    def _get_community_overview(self, args, actor, settings, repo, access_token) -> ToolResult:
+        info = resident_service.get_community_info(repo, access_token)
+        return ToolResult(
+            success=True,
+            data=info.model_dump(mode="json"),
+            message=(
+                f"Community overview: {len(info.notices)} notice(s), "
+                f"{len(info.events)} upcoming event(s), {len(info.contacts)} contact(s)."
+            ),
+        )
+
+    def _notify_resident(self, args, actor, settings, repo, access_token) -> ToolResult:
+        recipient_id = str(args.get("recipient_id") or actor.id)
+        if recipient_id != actor.id and actor.role.value not in ("admin", "security", "technician"):
+            return ToolResult(
+                success=False,
+                error_code="FORBIDDEN_ROLE",
+                message="Residents may only trigger notifications for themselves.",
+            )
+        notif = notification_service.send_safe_notification(
+            repo=repo,
+            recipient_id=recipient_id,
+            event_type=str(args.get("event_type") or "agent_notification"),
+            title=str(args.get("title") or "Nestly Update"),
+            body=str(args.get("body") or "Community assistant update recorded."),
+            priority=str(args.get("priority") or "normal"),
+            dedupe_key=args.get("dedupe_key"),
+            access_token=access_token,
+        )
+        return ToolResult(
+            success=True,
+            data=notif.model_dump(mode="json") if notif else {"deduplicated": True},
+            message="Notification dispatched cleanly." if notif else "Duplicate notification skipped.",
+        )
+
+    def _check_visitor_anomalies(self, args, actor, settings, repo, access_token) -> ToolResult:
+        res = visitor_service.list_visitors(actor, repo, limit=100, offset=0, access_token=access_token)
+        now = datetime.now(timezone.utc)
+        overdue_inside = [
+            v.model_dump(mode="json")
+            for v in res.items
+            if v.status.value == "checked_in" and v.expiry_at.replace(tzinfo=v.expiry_at.tzinfo or timezone.utc) < now
+        ]
+        rejected = [v.visitor_name for v in res.items if v.status.value == "rejected"]
+        anomalies = []
+        if overdue_inside:
+            anomalies.append(f"{len(overdue_inside)} checked-in visitor(s) past expiry window")
+        if len(rejected) >= 2:
+            anomalies.append(f"{len(rejected)} rejected visitor attempt(s) logged")
+        return ToolResult(
+            success=True,
+            data={
+                "checked_records": len(res.items),
+                "overdue_inside_count": len(overdue_inside),
+                "rejected_count": len(rejected),
+                "anomalies": anomalies,
+            },
+            message=(
+                "Anomalies detected: " + "; ".join(anomalies)
+                if anomalies
+                else f"Scanned {len(res.items)} visitor pass(es): no rule anomalies detected."
+            ),
+        )
+
+    def _report_security_incident(self, args, actor, settings, repo, access_token) -> ToolResult:
+        payload = SecurityAlertCreate(
+            title=str(args.get("title") or "AI Security Incident Report"),
+            description=str(args.get("description") or "Reported via Nestly Security Agent."),
+            alert_type=AlertType(str(args.get("alert_type") or "suspicious_activity")),
+            severity=AlertSeverity(str(args.get("severity") or "high")),
+            location=str(args.get("location") or "Main Gate"),
+        )
+        alert = security_service.create_security_alert(actor, payload, repo, access_token)
+        return ToolResult(
+            success=True,
+            data=alert.model_dump(mode="json"),
+            message=f"Security incident '{alert.title}' logged ({alert.severity.value}).",
+        )
+
+    def _update_ticket_status(self, args, actor, settings, repo, access_token) -> ToolResult:
+        wo = maintenance_service.update_work_order_status(
+            actor=actor,
+            work_order_id=str(args["work_order_id"]),
+            payload=WorkOrderStatusUpdate(
+                status=WorkOrderStatus(str(args.get("status", "in_progress"))),
+                resolution_note=args.get("resolution_note"),
+            ),
+            repo=repo,
+            access_token=access_token,
+        )
+        return ToolResult(
+            success=True,
+            data=wo.model_dump(mode="json"),
+            message=f"Work order {wo.id[:8]} updated to {wo.status.value}.",
+        )
+
+    def _create_group_campaign(self, args, actor, settings, repo, access_token) -> ToolResult:
+        camp = grocery_marketplace_service.create_campaign(
+            actor=actor,
+            payload=GroupCampaignCreate(
+                product_id=UUID(str(args["product_id"])),
+                title=args.get("title"),
+                target_quantity=float(args["target_quantity"]) if args.get("target_quantity") else None,
+                recommended_by_ai=True,
+                ai_rationale=args.get("ai_rationale"),
+            ),
+            repo=repo,
+            access_token=access_token,
+        )
+        return ToolResult(
+            success=True,
+            data=camp.model_dump(mode="json"),
+            requires_human_approval=True,
+            message=f"Created bulk group campaign {camp.campaign_reference}.",
         )

@@ -28,10 +28,21 @@ from app.services.common import require_roles
 MAX_RETRYABLE_ATTEMPTS = 2
 
 DOMAIN_TO_AGENT = {
+    "resident": "resident_agent",
     "maintenance": "maintenance_agent",
     "visitor": "visitor_agent",
     "procurement": "procurement_agent",
     "facility": "facility_agent",
+    "notification": "notification_agent",
+}
+
+DOMAIN_TO_AGENT_KEY = {
+    "resident": "resident_agent",
+    "maintenance": "maintenance_agent",
+    "visitor": "security_agent",
+    "procurement": "grocery_agent",
+    "facility": "booking_agent",
+    "notification": "notification_agent",
 }
 
 
@@ -59,11 +70,109 @@ class CommunityOrchestrator:
         # 1. Interpret intent & select domain/tool plan (Gemini + deterministic fallback)
         self._plan_workflow(state, actor, settings, repo, access_token)
 
-        # 2. Execute planned tool steps with bounded retries & idempotency
+        # 2. Enforce admin agent enable/disable switch from ai_agents
+        agent_key = DOMAIN_TO_AGENT_KEY.get(state.domain)
+        if agent_key:
+            try:
+                agent_cfg = repo.get_ai_agent(agent_key, access_token)
+            except Exception:
+                agent_cfg = None
+            if agent_cfg is not None and not agent_cfg.enabled:
+                now = datetime.now(timezone.utc)
+                state.finished_at = now
+                state.final_status = AgentExecutionStatus.BLOCKED
+                state.final_response = (
+                    f"[agent_guard: blocked] {agent_cfg.display_name} is disabled by administrator."
+                )
+                state.traces.append(
+                    AgentToolTrace(
+                        step=1,
+                        agent=state.specialist_agent,
+                        tool="agent_guard",
+                        status="blocked",
+                        input_summary={"agent_key": agent_key},
+                        safe_result_summary={"message": state.final_response},
+                        error_code="AGENT_DISABLED",
+                        timestamp=now,
+                    )
+                )
+                repo.record_agent_log(
+                    execution_id=state.execution_id,
+                    actor_id=actor.id,
+                    agent=state.specialist_agent,
+                    tool="agent_guard",
+                    exec_status="blocked",
+                    input_summary={"agent_key": agent_key},
+                    safe_result_summary={"message": state.final_response},
+                    error_code="AGENT_DISABLED",
+                    started_at=state.started_at,
+                    finished_at=now,
+                    access_token=access_token,
+                )
+                try:
+                    repo.record_agent_execution(
+                        execution_id=state.execution_id,
+                        actor_id=actor.id,
+                        actor_role=actor.role.value,
+                        domain=state.domain,
+                        specialist_agent=state.specialist_agent,
+                        intent=state.intent,
+                        trigger_event=None,
+                        llm_mode=state.llm_mode,
+                        approval_state=state.approval_state,
+                        exec_status=state.final_status.value,
+                        summary=state.final_response,
+                        duration_ms=0,
+                        started_at=state.started_at,
+                        finished_at=now,
+                        access_token=access_token,
+                    )
+                except Exception:
+                    pass
+                return AgentExecuteResponse(
+                    execution_id=state.execution_id,
+                    actor_id=state.actor_id,
+                    actor_role=state.actor_role,
+                    domain=state.domain,
+                    specialist_agent=state.specialist_agent,
+                    intent=state.intent,
+                    llm_mode=state.llm_mode,
+                    approval_state=state.approval_state,
+                    final_status=state.final_status,
+                    final_response=state.final_response,
+                    tool_traces=state.traces,
+                    started_at=state.started_at,
+                    finished_at=now,
+                )
+
+        # 3. Execute planned tool steps with bounded retries & idempotency
         self._execute_plan(state, actor, settings, repo, access_token, payload.idempotency_key)
 
-        # 3. Verify tool results and produce grounded summary (never invent outcomes)
+        # 4. Verify tool results and produce grounded summary (never invent outcomes)
         self._finalize_state(state)
+
+        finished_at = state.finished_at or datetime.now(timezone.utc)
+        duration_ms = max(0, int((finished_at - state.started_at).total_seconds() * 1000))
+        try:
+            repo.record_agent_execution(
+                execution_id=state.execution_id,
+                actor_id=actor.id,
+                actor_role=actor.role.value,
+                domain=state.domain,
+                specialist_agent=state.specialist_agent,
+                intent=state.intent,
+                trigger_event=None,
+                llm_mode=state.llm_mode,
+                approval_state=state.approval_state,
+                exec_status=state.final_status.value,
+                summary=state.final_response,
+                duration_ms=duration_ms,
+                started_at=state.started_at,
+                finished_at=finished_at,
+                access_token=access_token,
+            )
+        except Exception:
+            pass
 
         return AgentExecuteResponse(
             execution_id=state.execution_id,
@@ -78,7 +187,7 @@ class CommunityOrchestrator:
             final_response=state.final_response,
             tool_traces=state.traces,
             started_at=state.started_at,
-            finished_at=state.finished_at or datetime.now(timezone.utc),
+            finished_at=finished_at,
         )
 
     def _plan_workflow(
@@ -174,9 +283,28 @@ class CommunityOrchestrator:
         state.llm_mode = "deterministic_fallback"
 
         # Visitor & security intent
-        if any(w in text for w in ("visitor", "guest", "gate", "entry", "delivery person")):
+        if any(w in text for w in ("visitor", "guest", "gate", "entry", "delivery person", "anomal", "incident", "suspicious", "emergency")):
             state.domain = "visitor"
             state.specialist_agent = "visitor_agent"
+            if any(w in text for w in ("anomal", "unusual", "suspicious scan")):
+                state.intent = "check_visitor_anomalies"
+                state.plan = [{"tool": "check_visitor_anomalies", "args": {}}]
+                return
+            if any(w in text for w in ("incident", "emergency", "report suspicious")):
+                state.intent = "report_security_incident"
+                state.plan = [
+                    {
+                        "tool": "report_security_incident",
+                        "args": {
+                            "title": "Security Alert via AI Agent",
+                            "description": state.user_request[:300],
+                            "alert_type": "emergency" if "emergency" in text else "suspicious_activity",
+                            "severity": "critical" if "emergency" in text else "high",
+                            "location": "Community Gate",
+                        },
+                    }
+                ]
+                return
             if any(w in text for w in ("approve", "allow entry", "grant entry")):
                 state.intent = "attempt_visitor_approval"
                 # Deliberately routes to non-allowlisted / blocked check to prove AI cannot approve!
@@ -316,6 +444,18 @@ class CommunityOrchestrator:
                 {"tool": "list_facilities", "args": {}},
                 {"tool": "check_facility_availability", "args": args},
             ]
+            return
+
+        # Resident general profile & community info intent
+        if any(w in text for w in ("profile", "family", "community notice", "community event", "contact", "community service", "help me")):
+            state.domain = "resident"
+            state.specialist_agent = "resident_agent"
+            if any(w in text for w in ("notice", "event", "contact", "service")):
+                state.intent = "get_community_overview"
+                state.plan = [{"tool": "get_community_overview", "args": {}}]
+                return
+            state.intent = "get_resident_profile"
+            state.plan = [{"tool": "get_resident_profile", "args": {}}]
             return
 
         # Default: Maintenance & complaints

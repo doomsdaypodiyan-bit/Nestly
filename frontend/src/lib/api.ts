@@ -43,7 +43,10 @@ import type {
   Technician,
   Vendor,
   VendorComparisonOption,
+  AIAgent,
+  AIControlCenterDashboard,
   AIDemandAnalysis,
+  ApprovalRequest,
   CampaignStatus,
   FulfillmentType,
   GroceryCategory,
@@ -51,7 +54,9 @@ import type {
   GroupCampaign,
   MarketplaceOrder,
   MarketplaceOrderStatus,
+  NotificationPreference,
   ShoppingCart,
+  WorkflowExecution,
   VendorQuote,
   Visitor,
   VisitorCategory,
@@ -816,5 +821,99 @@ export function runAiGroceryAnalysis(
   const qs = createRecommendations ? '?create_recommendations=true' : ''
   return requestJson<AIDemandAnalysis>(`/api/marketplace/ai-analyze${qs}`, accessToken, {
     method: 'POST',
+  })
+}
+
+export function markAllNotificationsRead(accessToken: string): Promise<{ marked_read: number }> {
+  return requestJson<{ marked_read: number }>('/api/notifications/read-all', accessToken, {
+    method: 'POST',
+  })
+}
+
+export function fetchNotificationPreferences(
+  accessToken: string,
+): Promise<NotificationPreference> {
+  return requestJson<NotificationPreference>('/api/notifications/preferences', accessToken)
+}
+
+export function updateNotificationPreferences(
+  accessToken: string,
+  input: Partial<Omit<NotificationPreference, 'user_id' | 'updated_at'>>,
+): Promise<NotificationPreference> {
+  return requestJson<NotificationPreference>('/api/notifications/preferences', accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })
+}
+
+export function fetchAiControlDashboard(
+  accessToken: string,
+): Promise<AIControlCenterDashboard> {
+  return requestJson<AIControlCenterDashboard>('/api/ai-control/dashboard', accessToken)
+}
+
+export function fetchAiAgents(accessToken: string): Promise<AIAgent[]> {
+  return requestJson<AIAgent[]>('/api/ai-control/agents', accessToken)
+}
+
+export function toggleAiAgent(
+  accessToken: string,
+  agentKey: string,
+  enabled: boolean,
+): Promise<AIAgent> {
+  return requestJson<AIAgent>(`/api/ai-control/agents/${agentKey}`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled }),
+  })
+}
+
+export function triggerWorkflow(
+  accessToken: string,
+  input: {
+    trigger_event: string
+    entity_type: string
+    entity_id: string
+    context?: Record<string, unknown>
+    idempotency_key?: string
+    simulate_failure?: boolean
+  },
+): Promise<WorkflowExecution> {
+  return requestJson<WorkflowExecution>('/api/workflows/trigger', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function retryWorkflowExecution(
+  accessToken: string,
+  executionId: string,
+): Promise<WorkflowExecution> {
+  return requestJson<WorkflowExecution>(`/api/workflows/executions/${executionId}/retry`, accessToken, {
+    method: 'POST',
+  })
+}
+
+export function cancelWorkflowExecution(
+  accessToken: string,
+  executionId: string,
+): Promise<WorkflowExecution> {
+  return requestJson<WorkflowExecution>(`/api/workflows/executions/${executionId}/cancel`, accessToken, {
+    method: 'POST',
+  })
+}
+
+export function fetchApprovals(accessToken: string): Promise<ApprovalRequest[]> {
+  return requestJson<ApprovalRequest[]>('/api/approvals', accessToken)
+}
+
+export function decideApproval(
+  accessToken: string,
+  approvalId: string,
+  decision: 'approved' | 'rejected',
+  note?: string,
+): Promise<ApprovalRequest> {
+  return requestJson<ApprovalRequest>(`/api/approvals/${approvalId}/decide`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ decision, note }),
   })
 }

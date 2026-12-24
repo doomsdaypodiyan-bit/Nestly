@@ -32,8 +32,10 @@ from app.schemas.grocery_marketplace import (
     MarketplaceOrderStatus,
     ShoppingCartResponse,
 )
+from app.schemas.platform import WorkflowTriggerEvent
 from app.services.common import require_roles
 from app.services.notification_service import send_safe_notification
+from app.services.workflow_service import dispatch_domain_event
 
 DELIVERY_FEE_FLAT = 2.50
 FREE_DELIVERY_THRESHOLD = 25.00
@@ -333,6 +335,15 @@ def checkout_cart(
         },
         access_token=access_token,
     )
+    dispatch_domain_event(
+        actor=actor,
+        trigger_event=WorkflowTriggerEvent.GROCERY_ORDER_PLACED,
+        entity_type="grocery_order",
+        entity_id=order.id,
+        repo=repo,
+        context={"order_reference": order.order_reference, "total_price": order.total_price, "skip_notify": True},
+        access_token=access_token,
+    )
     return order
 
 
@@ -526,6 +537,20 @@ def join_campaign(
                 ),
                 access_token=access_token,
             )
+        dispatch_domain_event(
+            actor=actor,
+            trigger_event=WorkflowTriggerEvent.GROUP_PURCHASE_TARGET_REACHED,
+            entity_type="group_campaign",
+            entity_id=updated.id,
+            repo=repo,
+            context={
+                "campaign_reference": updated.campaign_reference,
+                "current_quantity": updated.current_quantity,
+                "unit": updated.unit,
+                "skip_notify": True,
+            },
+            access_token=access_token,
+        )
 
     repo.record_audit_log(
         actor_id=actor.id,

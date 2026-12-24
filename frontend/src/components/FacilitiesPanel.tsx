@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
   Bell,
+  Bot,
   Calendar,
   CalendarDays,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   MapPin,
   Plus,
   RefreshCw,
+  Send,
   ShieldCheck,
   Trash2,
   Users,
@@ -23,6 +25,7 @@ import {
   createFacility,
   deactivateFacility,
   decideBookingApproval,
+  executeAgent,
   fetchFacilityAvailability,
   fetchFacilityWeeklyAvailability,
   sendBookingReminder,
@@ -90,6 +93,24 @@ export function FacilitiesPanel({
   const [availability, setAvailability] = useState<FacilityAvailability | null>(null)
   const [weeklyAvailability, setWeeklyAvailability] = useState<FacilityWeeklyAvailability | null>(null)
   const [bookingTab, setBookingTab] = useState<'upcoming' | 'completed' | 'cancelled'>('upcoming')
+  const [aiBookPrompt, setAiBookPrompt] = useState('')
+  const [aiBookBusy, setAiBookBusy] = useState(false)
+  const [aiBookMsg, setAiBookMsg] = useState<string | null>(null)
+
+  async function handleAiBook(e: FormEvent) {
+    e.preventDefault()
+    if (!aiBookPrompt.trim()) return
+    setAiBookBusy(true)
+    try {
+      const res = await executeAgent(accessToken, aiBookPrompt.trim())
+      setAiBookMsg(`[${res.specialist_agent} · ${res.final_status}] ${res.final_response}`)
+      onRefresh()
+    } catch (err) {
+      setAiBookMsg(err instanceof ApiClientError ? err.message : 'Booking assistant failed.')
+    } finally {
+      setAiBookBusy(false)
+    }
+  }
 
   // Admin management state
   const [showAdminCreate, setShowAdminCreate] = useState(false)
@@ -515,6 +536,33 @@ export function FacilitiesPanel({
           </div>
         </form>
       )}
+
+      {/* AI Booking Assistant */}
+      <section className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 shadow-xs">
+        <form onSubmit={(e) => void handleAiBook(e)} className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-800">
+            <Bot className="h-4 w-4" />
+            AI Booking Assistant
+          </span>
+          <input
+            value={aiBookPrompt}
+            onChange={(e) => setAiBookPrompt(e.target.value)}
+            placeholder="e.g. Check availability for tennis court tomorrow or Book tennis court tomorrow 16:00-17:00"
+            className="min-w-64 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs"
+          />
+          <button
+            type="submit"
+            disabled={aiBookBusy || !aiBookPrompt.trim()}
+            className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+          >
+            <Send className="h-3 w-3" />
+            {aiBookBusy ? 'Checking...' : 'Run'}
+          </button>
+        </form>
+        {aiBookMsg && (
+          <p className="mt-2 rounded-lg bg-white px-3 py-2 text-xs text-slate-700">{aiBookMsg}</p>
+        )}
+      </section>
 
       {/* Facility Discovery Catalogue */}
       <section className="space-y-3">

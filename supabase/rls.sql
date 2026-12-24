@@ -98,7 +98,14 @@ ALTER TABLE public.group_purchase_campaigns ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.group_purchase_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.group_purchase_participants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notification_preferences ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agent_execution_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ai_agents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_executions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.workflow_definitions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.workflow_executions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.workflow_execution_steps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.approval_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.idempotency_records ENABLE ROW LEVEL SECURITY;
 
@@ -546,10 +553,80 @@ CREATE POLICY "notifications_update_own_read"
     USING (recipient_id = auth.uid() OR public.current_user_role() = 'admin')
     WITH CHECK (recipient_id = auth.uid() OR public.current_user_role() = 'admin');
 
+DROP POLICY IF EXISTS "notification_preferences_own_all" ON public.notification_preferences;
+CREATE POLICY "notification_preferences_own_all"
+    ON public.notification_preferences FOR ALL TO authenticated
+    USING (user_id = auth.uid() OR public.current_user_role() = 'admin')
+    WITH CHECK (user_id = auth.uid() OR public.current_user_role() = 'admin');
+
 DROP POLICY IF EXISTS "agent_logs_select_own_or_admin" ON public.agent_execution_logs;
 CREATE POLICY "agent_logs_select_own_or_admin"
     ON public.agent_execution_logs FOR SELECT TO authenticated
     USING (actor_id = auth.uid() OR public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "ai_agents_select_auth" ON public.ai_agents;
+CREATE POLICY "ai_agents_select_auth"
+    ON public.ai_agents FOR SELECT TO authenticated USING (TRUE);
+
+DROP POLICY IF EXISTS "ai_agents_admin_manage" ON public.ai_agents;
+CREATE POLICY "ai_agents_admin_manage"
+    ON public.ai_agents FOR ALL TO authenticated
+    USING (public.current_user_role() = 'admin')
+    WITH CHECK (public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "agent_executions_select_own_or_admin" ON public.agent_executions;
+CREATE POLICY "agent_executions_select_own_or_admin"
+    ON public.agent_executions FOR SELECT TO authenticated
+    USING (actor_id = auth.uid() OR public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "workflow_definitions_select_auth" ON public.workflow_definitions;
+CREATE POLICY "workflow_definitions_select_auth"
+    ON public.workflow_definitions FOR SELECT TO authenticated USING (TRUE);
+
+DROP POLICY IF EXISTS "workflow_definitions_admin_manage" ON public.workflow_definitions;
+CREATE POLICY "workflow_definitions_admin_manage"
+    ON public.workflow_definitions FOR ALL TO authenticated
+    USING (public.current_user_role() = 'admin')
+    WITH CHECK (public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "workflow_executions_select_own_or_admin" ON public.workflow_executions;
+CREATE POLICY "workflow_executions_select_own_or_admin"
+    ON public.workflow_executions FOR SELECT TO authenticated
+    USING (actor_id = auth.uid() OR public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "workflow_steps_select_own_or_admin" ON public.workflow_execution_steps;
+CREATE POLICY "workflow_steps_select_own_or_admin"
+    ON public.workflow_execution_steps FOR SELECT TO authenticated
+    USING (
+        public.current_user_role() = 'admin'
+        OR EXISTS (
+            SELECT 1 FROM public.workflow_executions we
+            WHERE we.id = workflow_execution_id AND we.actor_id = auth.uid()
+        )
+    );
+
+DROP POLICY IF EXISTS "approval_requests_select_scoped" ON public.approval_requests;
+CREATE POLICY "approval_requests_select_scoped"
+    ON public.approval_requests FOR SELECT TO authenticated
+    USING (
+        public.current_user_role() = 'admin'
+        OR target_user_id = auth.uid()
+        OR requested_by = auth.uid()
+    );
+
+DROP POLICY IF EXISTS "approval_requests_update_scoped" ON public.approval_requests;
+CREATE POLICY "approval_requests_update_scoped"
+    ON public.approval_requests FOR UPDATE TO authenticated
+    USING (public.current_user_role() = 'admin' OR target_user_id = auth.uid());
+
+-- Enable Supabase Realtime safely for notifications table
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.notifications;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+    WHEN undefined_object THEN NULL;
+END $$;
 
 DROP POLICY IF EXISTS "audit_logs_select_admin_only" ON public.audit_logs;
 CREATE POLICY "audit_logs_select_admin_only"

@@ -394,12 +394,27 @@ export interface NotificationItem {
   recipient_id: string
   channel: string
   event_type: string
+  category?: string
+  priority?: 'low' | 'normal' | 'high' | 'urgent' | string
+  deep_link?: string | null
+  dedupe_key?: string | null
   title: string
   body: string
   delivery_status: string
   safe_error_details: string | null
   sent_at: string
   read_at: string | null
+}
+
+export interface NotificationPreference {
+  user_id: string
+  in_app_enabled: boolean
+  realtime_enabled: boolean
+  email_enabled: boolean
+  push_enabled: boolean
+  quiet_hours_start: string | null
+  quiet_hours_end: string | null
+  updated_at: string | null
 }
 
 export interface NotificationListResponse {
@@ -775,4 +790,130 @@ export interface AIDemandAnalysis {
   summary: string
   recommendations: AIDemandRecommendation[]
   created_campaign_ids: string[]
+}
+
+export interface AIAgent {
+  id: string
+  agent_key: string
+  display_name: string
+  domain: string
+  description: string
+  responsibilities: string[]
+  enabled: boolean
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface AgentExecutionRecord {
+  id: string
+  execution_id: string
+  actor_id: string
+  actor_role: string
+  domain: string
+  specialist_agent: string
+  intent: string
+  trigger_event: string | null
+  llm_mode: string
+  approval_state: string
+  status: string
+  summary: string
+  duration_ms: number
+  started_at: string
+  finished_at: string | null
+}
+
+export interface WorkflowDefinition {
+  id: string
+  workflow_key: string
+  name: string
+  description: string
+  trigger_event: string
+  agent_key: string
+  enabled: boolean
+  steps_config: string[]
+  max_retries: number
+  created_at: string | null
+}
+
+export interface WorkflowExecutionStep {
+  id: string
+  workflow_execution_id: string
+  step_order: number
+  step_name: string
+  action_type: string
+  agent_key: string | null
+  tool_name: string | null
+  status: string
+  input_summary: Record<string, unknown>
+  output_summary: Record<string, unknown>
+  error_message: string | null
+  duration_ms: number
+  started_at: string
+  finished_at: string | null
+}
+
+export type WorkflowStatus =
+  | 'queued'
+  | 'running'
+  | 'waiting_approval'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export interface WorkflowExecution {
+  id: string
+  workflow_id: string | null
+  workflow_key: string
+  trigger_event: string
+  entity_type: string
+  entity_id: string
+  actor_id: string
+  idempotency_key: string | null
+  status: WorkflowStatus
+  retry_count: number
+  max_retries: number
+  error_message: string | null
+  context: Record<string, unknown>
+  started_at: string
+  finished_at: string | null
+  created_at: string
+  steps: WorkflowExecutionStep[]
+}
+
+export interface ApprovalRequest {
+  id: string
+  workflow_execution_id: string | null
+  request_type:
+    | 'supplier_bulk_purchase'
+    | 'emergency_escalation'
+    | 'workflow_action'
+    | 'visitor_host_approval'
+  entity_type: string
+  entity_id: string
+  title: string
+  description: string
+  requested_by: string | null
+  assigned_role: string
+  target_user_id: string | null
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled'
+  decision_note: string | null
+  decided_by: string | null
+  decided_at: string | null
+  metadata: Record<string, unknown>
+  created_at: string
+}
+
+export interface AIControlCenterDashboard {
+  total_agents: number
+  active_agents: number
+  workflows_executed: number
+  successful_executions: number
+  failed_executions: number
+  pending_approvals: number
+  agents: AIAgent[]
+  workflow_definitions: WorkflowDefinition[]
+  workflow_executions: WorkflowExecution[]
+  approvals: ApprovalRequest[]
+  agent_executions: AgentExecutionRecord[]
+  tool_logs: AgentExecutionSummary[]
 }

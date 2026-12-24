@@ -1,4 +1,4 @@
-"""In-app notifications, simulated email-sink, and admin audit log routes."""
+"""In-app, realtime, email-sink notifications, preferences, and admin audit log routes."""
 
 from typing import Annotated
 from uuid import UUID
@@ -12,6 +12,8 @@ from app.schemas.common import ErrorResponse
 from app.schemas.platform import (
     AuditLogResponse,
     NotificationListResponse,
+    NotificationPreferenceResponse,
+    NotificationPreferenceUpdate,
     NotificationResponse,
 )
 from app.services import notification_service
@@ -30,8 +32,26 @@ def list_notifications(
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> NotificationListResponse:
-    """Return in-app and simulated email-sink notifications for the current user."""
+    """Return in-app, realtime, email-sink, and push notifications for the current user."""
     return notification_service.list_my_notifications(
+        actor=current_user,
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.post(
+    "/notifications/read-all",
+    responses={401: {"model": ErrorResponse}},
+    summary="Mark all unread notifications as read",
+)
+def mark_all_notifications_read(
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> dict[str, int]:
+    """Mark every unread notification owned by the current user as read."""
+    return notification_service.mark_all_notifications_read(
         actor=current_user,
         repo=repo,
         access_token=identity.access_token,
@@ -54,6 +74,46 @@ def mark_notification_read(
     return notification_service.mark_notification_read(
         actor=current_user,
         notification_id=str(notification_id),
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.get(
+    "/notifications/preferences",
+    response_model=NotificationPreferenceResponse,
+    responses={401: {"model": ErrorResponse}},
+    summary="Get notification delivery preferences",
+)
+def get_notification_preferences(
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> NotificationPreferenceResponse:
+    """Return channel preferences for the signed-in user."""
+    return notification_service.get_my_preferences(
+        actor=current_user,
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.patch(
+    "/notifications/preferences",
+    response_model=NotificationPreferenceResponse,
+    responses={401: {"model": ErrorResponse}},
+    summary="Update notification delivery preferences",
+)
+def update_notification_preferences(
+    payload: NotificationPreferenceUpdate,
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> NotificationPreferenceResponse:
+    """Persist channel preferences (in-app, realtime, email, push)."""
+    return notification_service.update_my_preferences(
+        actor=current_user,
+        payload=payload,
         repo=repo,
         access_token=identity.access_token,
     )

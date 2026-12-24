@@ -15,8 +15,10 @@ from app.schemas.complaint import (
     WorkOrderStatus,
     WorkOrderStatusUpdate,
 )
+from app.schemas.platform import WorkflowTriggerEvent
 from app.services.common import require_roles
 from app.services.notification_service import send_safe_notification
+from app.services.workflow_service import dispatch_domain_event
 
 ALLOWED_TRANSITIONS: dict[WorkOrderStatus, set[WorkOrderStatus]] = {
     WorkOrderStatus.ASSIGNED: {WorkOrderStatus.IN_PROGRESS, WorkOrderStatus.CANCELLED},
@@ -134,6 +136,15 @@ def assign_work_order(
         body=f"Assigned {complaint.category.value} issue at {complaint.apartment_label or 'unit'}.",
         access_token=access_token,
     )
+    dispatch_domain_event(
+        actor=actor,
+        trigger_event=WorkflowTriggerEvent.TICKET_ASSIGNED,
+        entity_type="work_order",
+        entity_id=wo.id,
+        repo=repo,
+        context={"complaint_id": wo.complaint_id, "technician_name": tech.display_name, "skip_notify": True},
+        access_token=access_token,
+    )
     return wo
 
 
@@ -231,4 +242,13 @@ def update_work_order_status(
                 body=f"Your {complaint.category.value} work order is marked resolved. Please confirm closure.",
                 access_token=access_token,
             )
+        dispatch_domain_event(
+            actor=actor,
+            trigger_event=WorkflowTriggerEvent.TICKET_COMPLETED,
+            entity_type="work_order",
+            entity_id=work_order_id,
+            repo=repo,
+            context={"complaint_id": existing.complaint_id, "skip_notify": True},
+            access_token=access_token,
+        )
     return updated or existing

@@ -19,8 +19,10 @@ from app.schemas.security_ops import (
     SecurityDashboardSummary,
 )
 from app.schemas.visitor import VisitorCategory, VisitorStatus
+from app.schemas.platform import WorkflowTriggerEvent
 from app.services.common import require_roles
 from app.services.notification_service import send_safe_notification
+from app.services.workflow_service import dispatch_domain_event
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -262,6 +264,20 @@ def create_security_alert(
             body=f"{payload.location.strip()}: {payload.description.strip()}",
             access_token=access_token,
         )
+    dispatch_domain_event(
+        actor=actor,
+        trigger_event=WorkflowTriggerEvent.EMERGENCY_INCIDENT_REPORTED,
+        entity_type="security_alert",
+        entity_id=alert.id,
+        repo=repo,
+        context={
+            "title": alert.title,
+            "severity": alert.severity.value,
+            "location": alert.location,
+            "skip_notify": True,
+        },
+        access_token=access_token,
+    )
     return alert
 
 

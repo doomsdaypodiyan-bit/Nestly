@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import (
     agents,
+    ai_control,
     auth,
     complaints,
     facilities,
@@ -157,6 +158,7 @@ def create_app() -> FastAPI:
     app.include_router(facilities.router)
     app.include_router(notifications.router)
     app.include_router(agents.router)
+    app.include_router(ai_control.router)
     app.include_router(resident.router)
     app.include_router(security.router)
 

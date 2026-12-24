@@ -1,3 +1,4 @@
+import { useState, type FormEvent } from 'react'
 import {
   ArrowRight,
   Bell,
@@ -7,12 +8,15 @@ import {
   Megaphone,
   Pin,
   RefreshCw,
+  Send,
   Users,
   Wrench,
 } from 'lucide-react'
-import type { CurrentUser, ResidentDashboardSummary } from '../types/nestly'
+import { ApiClientError, executeAgent } from '../lib/api'
+import type { AgentExecuteResponse, CurrentUser, ResidentDashboardSummary } from '../types/nestly'
 
 interface ResidentDashboardPanelProps {
+  accessToken: string
   user: CurrentUser
   dashboard: ResidentDashboardSummary | null
   loading: boolean
@@ -29,6 +33,7 @@ const STATUS_BAR_COLORS: Record<string, string> = {
 }
 
 export function ResidentDashboardPanel({
+  accessToken,
   user,
   dashboard,
   loading,
@@ -36,6 +41,26 @@ export function ResidentDashboardPanel({
   onRefresh,
   onNavigate,
 }: ResidentDashboardPanelProps) {
+  const [aiInput, setAiInput] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiReply, setAiReply] = useState<AgentExecuteResponse | null>(null)
+  const [aiErr, setAiErr] = useState<string | null>(null)
+
+  async function handleQuickAsk(e: FormEvent) {
+    e.preventDefault()
+    if (!aiInput.trim()) return
+    setAiBusy(true)
+    setAiErr(null)
+    try {
+      const res = await executeAgent(accessToken, aiInput.trim())
+      setAiReply(res)
+      onRefresh()
+    } catch (err) {
+      setAiErr(err instanceof ApiClientError ? err.message : 'AI assistant error.')
+    } finally {
+      setAiBusy(false)
+    }
+  }
   const primaryApt = user.apartments[0]
   const totalComplaints =
     dashboard?.complaint_status_breakdown.reduce((acc, i) => acc + i.count, 0) ?? 0
@@ -349,6 +374,63 @@ export function ResidentDashboardPanel({
           </div>
         </section>
       </div>
+
+      {/* Inline Resident AI Assistant */}
+      <section className="rounded-2xl border border-indigo-200 bg-linear-to-br from-indigo-50/70 via-white to-slate-50 p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Bot className="h-4 w-4 text-indigo-600" />
+              Resident AI Assistant
+            </h2>
+            <p className="text-xs text-slate-500">
+              Ask in natural language to check your profile, book amenities, log maintenance, or
+              analyze grocery group buys.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              'Show my profile and family count',
+              'Check community notices',
+              'Analyze grocery demand',
+            ].map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => setAiInput(q)}
+                className="rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        </div>
+        <form onSubmit={(e) => void handleQuickAsk(e)} className="mt-3 flex gap-2">
+          <input
+            value={aiInput}
+            onChange={(e) => setAiInput(e.target.value)}
+            placeholder="Ask Nestly AI (e.g. Check my bookings or Submit plumbing leak)..."
+            className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-800"
+          />
+          <button
+            type="submit"
+            disabled={aiBusy || !aiInput.trim()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {aiBusy ? 'Running...' : 'Ask AI'}
+          </button>
+        </form>
+        {aiErr && <p className="mt-2 text-xs text-rose-700">{aiErr}</p>}
+        {aiReply && (
+          <div className="mt-3 rounded-xl border border-indigo-100 bg-white p-3 text-xs text-slate-700">
+            <span className="font-semibold text-indigo-700">
+              [{aiReply.specialist_agent} · {aiReply.final_status}]
+            </span>{' '}
+            {aiReply.final_response}
+          </div>
+        )}
+      </section>
     </div>
   )
 }

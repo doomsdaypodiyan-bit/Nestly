@@ -725,8 +725,13 @@ CREATE TABLE IF NOT EXISTS public.notifications (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     recipient_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
     channel TEXT NOT NULL DEFAULT 'in_app'
-        CHECK (channel IN ('in_app', 'email_sink')),
+        CHECK (channel IN ('in_app', 'email_sink', 'email', 'push', 'realtime')),
     event_type TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'general',
+    priority TEXT NOT NULL DEFAULT 'normal'
+        CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+    deep_link TEXT,
+    dedupe_key TEXT,
     title TEXT NOT NULL,
     body TEXT NOT NULL,
     delivery_status TEXT NOT NULL DEFAULT 'sent'
@@ -736,8 +741,40 @@ CREATE TABLE IF NOT EXISTS public.notifications (
     read_at TIMESTAMPTZ
 );
 
+ALTER TABLE public.notifications
+    ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'general',
+    ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'normal'
+        CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+    ADD COLUMN IF NOT EXISTS deep_link TEXT,
+    ADD COLUMN IF NOT EXISTS dedupe_key TEXT;
+
+ALTER TABLE public.notifications DROP CONSTRAINT IF EXISTS notifications_channel_check;
+ALTER TABLE public.notifications
+    ADD CONSTRAINT notifications_channel_check
+    CHECK (channel IN ('in_app', 'email_sink', 'email', 'push', 'realtime'));
+
 CREATE INDEX IF NOT EXISTS idx_notifications_recipient_sent
     ON public.notifications(recipient_id, sent_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_notifications_recipient_dedupe
+    ON public.notifications(recipient_id, dedupe_key)
+    WHERE dedupe_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.notification_preferences (
+    user_id UUID PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+    in_app_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    realtime_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    email_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    push_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    quiet_hours_start TEXT,
+    quiet_hours_end TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+DROP TRIGGER IF EXISTS trg_notification_preferences_updated_at ON public.notification_preferences;
+CREATE TRIGGER trg_notification_preferences_updated_at
+    BEFORE UPDATE ON public.notification_preferences
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
 
 CREATE TABLE IF NOT EXISTS public.agent_execution_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -759,6 +796,140 @@ CREATE INDEX IF NOT EXISTS idx_agent_exec_execution_id
     ON public.agent_execution_logs(execution_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_agent_exec_actor_id
     ON public.agent_execution_logs(actor_id, started_at DESC);
+
+-- ============================================================================
+-- 8. MULTI-AGENT REGISTRY, WORKFLOW ENGINE & HUMAN APPROVAL REQUESTS
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.ai_agents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    agent_key TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    responsibilities JSONB NOT NULL DEFAULT '[]'::jsonb,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+DROP TRIGGER IF EXISTS trg_ai_agents_updated_at ON public.ai_agents;
+CREATE TRIGGER trg_ai_agents_updated_at
+    BEFORE UPDATE ON public.ai_agents
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
+
+CREATE TABLE IF NOT EXISTS public.agent_executions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    execution_id UUID NOT NULL UNIQUE,
+    actor_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    actor_role TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    specialist_agent TEXT NOT NULL,
+    intent TEXT NOT NULL,
+    trigger_event TEXT,
+    llm_mode TEXT NOT NULL DEFAULT 'deterministic_fallback',
+    approval_state TEXT NOT NULL DEFAULT 'not_required',
+    status TEXT NOT NULL
+        CHECK (status IN ('running', 'completed', 'pending_approval', 'failed', 'blocked')),
+    summary TEXT NOT NULL DEFAULT '',
+    duration_ms INT NOT NULL DEFAULT 0,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    finished_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_executions_actor
+    ON public.agent_executions(actor_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.workflow_definitions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workflow_key TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    trigger_event TEXT NOT NULL,
+    agent_key TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    steps_config JSONB NOT NULL DEFAULT '[]'::jsonb,
+    max_retries INT NOT NULL DEFAULT 2 CHECK (max_retries >= 0 AND max_retries <= 5),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE TABLE IF NOT EXISTS public.workflow_executions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workflow_id UUID REFERENCES public.workflow_definitions(id) ON DELETE SET NULL,
+    workflow_key TEXT NOT NULL,
+    trigger_event TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    actor_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    idempotency_key TEXT,
+    status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (status IN ('queued', 'running', 'waiting_approval', 'completed', 'failed', 'cancelled')),
+    retry_count INT NOT NULL DEFAULT 0,
+    max_retries INT NOT NULL DEFAULT 2,
+    error_message TEXT,
+    context JSONB NOT NULL DEFAULT '{}'::jsonb,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    finished_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_workflow_executions_idempotency
+    ON public.workflow_executions(idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_executions_status
+    ON public.workflow_executions(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_workflow_executions_actor
+    ON public.workflow_executions(actor_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.workflow_execution_steps (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workflow_execution_id UUID NOT NULL REFERENCES public.workflow_executions(id) ON DELETE CASCADE,
+    step_order INT NOT NULL,
+    step_name TEXT NOT NULL,
+    action_type TEXT NOT NULL,
+    agent_key TEXT,
+    tool_name TEXT,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'running', 'completed', 'waiting_approval', 'failed', 'skipped')),
+    input_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+    output_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+    error_message TEXT,
+    duration_ms INT NOT NULL DEFAULT 0,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    finished_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_workflow_steps_exec_id
+    ON public.workflow_execution_steps(workflow_execution_id, step_order);
+
+CREATE TABLE IF NOT EXISTS public.approval_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workflow_execution_id UUID REFERENCES public.workflow_executions(id) ON DELETE SET NULL,
+    request_type TEXT NOT NULL
+        CHECK (request_type IN (
+            'supplier_bulk_purchase', 'emergency_escalation',
+            'workflow_action', 'visitor_host_approval'
+        )),
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    requested_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    assigned_role TEXT NOT NULL DEFAULT 'admin'
+        CHECK (assigned_role IN ('admin', 'resident', 'security')),
+    target_user_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled')),
+    decision_note TEXT,
+    decided_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    decided_at TIMESTAMPTZ,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_approval_requests_status
+    ON public.approval_requests(status, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS public.audit_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

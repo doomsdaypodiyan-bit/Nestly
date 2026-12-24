@@ -16,8 +16,10 @@ from app.schemas.visitor import (
     VisitorResponse,
     VisitorStatus,
 )
+from app.schemas.platform import WorkflowTriggerEvent
 from app.services.common import require_roles
 from app.services.notification_service import send_safe_notification
+from app.services.workflow_service import dispatch_domain_event
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -106,6 +108,20 @@ def register_visitor(
             body=f"{visitor.visitor_name} ({visitor.visitor_category.value}: {visitor.purpose}) awaits your approval.",
             access_token=access_token,
         )
+    host_ids = repo.list_resident_ids_for_apartment(apt_id, access_token)
+    dispatch_domain_event(
+        actor=actor,
+        trigger_event=WorkflowTriggerEvent.VISITOR_REGISTERED,
+        entity_type="visitor",
+        entity_id=visitor.id,
+        repo=repo,
+        context={
+            "visitor_name": visitor.visitor_name,
+            "host_resident_id": host_ids[0] if host_ids else None,
+            "skip_notify": True,
+        },
+        access_token=access_token,
+    )
     return visitor
 
 
@@ -253,6 +269,16 @@ def decide_visitor_approval(
             event_type=f"visitor_{payload.decision.value}",
             title=f"Visitor {payload.decision.value}",
             body=f"Resident {payload.decision.value} entry for {visitor.visitor_name} ({visitor.entry_reference or visitor_id[:8]}).",
+            access_token=access_token,
+        )
+    if payload.decision.value == "approved":
+        dispatch_domain_event(
+            actor=actor,
+            trigger_event=WorkflowTriggerEvent.VISITOR_APPROVED,
+            entity_type="visitor",
+            entity_id=visitor_id,
+            repo=repo,
+            context={"visitor_name": visitor.visitor_name, "skip_notify": True},
             access_token=access_token,
         )
     return updated

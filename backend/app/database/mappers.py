@@ -35,9 +35,19 @@ from app.schemas.grocery_marketplace import (
     MarketplaceOrderStatus,
 )
 from app.schemas.platform import (
+    AgentExecutionRecordResponse,
     AgentExecutionSummary,
+    AIAgentResponse,
+    ApprovalRequestResponse,
+    ApprovalRequestType,
+    ApprovalStatus,
     AuditLogResponse,
+    NotificationPreferenceResponse,
     NotificationResponse,
+    WorkflowDefinitionResponse,
+    WorkflowExecutionResponse,
+    WorkflowExecutionStepResponse,
+    WorkflowStatus,
 )
 from app.schemas.resident import (
     CommunityContactResponse,
@@ -349,12 +359,156 @@ def map_notification(row: dict[str, Any]) -> NotificationResponse:
         recipient_id=str(row["recipient_id"]),
         channel=row["channel"],
         event_type=row["event_type"],
+        category=row.get("category") or "general",
+        priority=row.get("priority") or "normal",
+        deep_link=row.get("deep_link"),
+        dedupe_key=row.get("dedupe_key"),
         title=row["title"],
         body=row["body"],
         delivery_status=row["delivery_status"],
         safe_error_details=row.get("safe_error_details"),
         sent_at=row["sent_at"],
         read_at=row.get("read_at"),
+    )
+
+
+def map_notification_preference(row: dict[str, Any]) -> NotificationPreferenceResponse:
+    """Map a notification_preferences DB row."""
+    return NotificationPreferenceResponse(
+        user_id=str(row["user_id"]),
+        in_app_enabled=bool(row.get("in_app_enabled", True)),
+        realtime_enabled=bool(row.get("realtime_enabled", True)),
+        email_enabled=bool(row.get("email_enabled", False)),
+        push_enabled=bool(row.get("push_enabled", False)),
+        quiet_hours_start=row.get("quiet_hours_start"),
+        quiet_hours_end=row.get("quiet_hours_end"),
+        updated_at=row.get("updated_at"),
+    )
+
+
+def map_ai_agent(row: dict[str, Any]) -> AIAgentResponse:
+    """Map an ai_agents DB row."""
+    return AIAgentResponse(
+        id=str(row["id"]),
+        agent_key=row["agent_key"],
+        display_name=row["display_name"],
+        domain=row["domain"],
+        description=row.get("description") or "",
+        responsibilities=list(row.get("responsibilities") or []),
+        enabled=bool(row.get("enabled", True)),
+        created_at=row.get("created_at"),
+        updated_at=row.get("updated_at"),
+    )
+
+
+def map_agent_execution_record(row: dict[str, Any]) -> AgentExecutionRecordResponse:
+    """Map an agent_executions DB row."""
+    return AgentExecutionRecordResponse(
+        id=str(row["id"]),
+        execution_id=str(row["execution_id"]),
+        actor_id=str(row["actor_id"]),
+        actor_role=row["actor_role"],
+        domain=row["domain"],
+        specialist_agent=row["specialist_agent"],
+        intent=row["intent"],
+        trigger_event=row.get("trigger_event"),
+        llm_mode=row.get("llm_mode") or "deterministic_fallback",
+        approval_state=row.get("approval_state") or "not_required",
+        status=row["status"],
+        summary=row.get("summary") or "",
+        duration_ms=int(row.get("duration_ms") or 0),
+        started_at=row["started_at"],
+        finished_at=row.get("finished_at"),
+    )
+
+
+def map_workflow_definition(row: dict[str, Any]) -> WorkflowDefinitionResponse:
+    """Map a workflow_definitions DB row."""
+    return WorkflowDefinitionResponse(
+        id=str(row["id"]),
+        workflow_key=row["workflow_key"],
+        name=row["name"],
+        description=row.get("description") or "",
+        trigger_event=row["trigger_event"],
+        agent_key=row["agent_key"],
+        enabled=bool(row.get("enabled", True)),
+        steps_config=list(row.get("steps_config") or []),
+        max_retries=int(row.get("max_retries") or 2),
+        created_at=row.get("created_at"),
+    )
+
+
+def map_workflow_step(row: dict[str, Any]) -> WorkflowExecutionStepResponse:
+    """Map a workflow_execution_steps DB row."""
+    return WorkflowExecutionStepResponse(
+        id=str(row["id"]),
+        workflow_execution_id=str(row["workflow_execution_id"]),
+        step_order=int(row["step_order"]),
+        step_name=row["step_name"],
+        action_type=row["action_type"],
+        agent_key=row.get("agent_key"),
+        tool_name=row.get("tool_name"),
+        status=row["status"],
+        input_summary=dict(row.get("input_summary") or {}),
+        output_summary=dict(row.get("output_summary") or {}),
+        error_message=row.get("error_message"),
+        duration_ms=int(row.get("duration_ms") or 0),
+        started_at=row["started_at"],
+        finished_at=row.get("finished_at"),
+    )
+
+
+def map_workflow_execution(row: dict[str, Any]) -> WorkflowExecutionResponse:
+    """Map a workflow_executions DB row joined with steps."""
+    steps = [
+        map_workflow_step(s)
+        for s in sorted(
+            row.get("workflow_execution_steps") or [],
+            key=lambda item: int(item.get("step_order") or 0),
+        )
+    ]
+    return WorkflowExecutionResponse(
+        id=str(row["id"]),
+        workflow_id=str(row["workflow_id"]) if row.get("workflow_id") else None,
+        workflow_key=row["workflow_key"],
+        trigger_event=row["trigger_event"],
+        entity_type=row["entity_type"],
+        entity_id=row["entity_id"],
+        actor_id=str(row["actor_id"]),
+        idempotency_key=row.get("idempotency_key"),
+        status=WorkflowStatus(row["status"]),
+        retry_count=int(row.get("retry_count") or 0),
+        max_retries=int(row.get("max_retries") or 2),
+        error_message=row.get("error_message"),
+        context=dict(row.get("context") or {}),
+        started_at=row["started_at"],
+        finished_at=row.get("finished_at"),
+        created_at=row["created_at"],
+        steps=steps,
+    )
+
+
+def map_approval_request(row: dict[str, Any]) -> ApprovalRequestResponse:
+    """Map an approval_requests DB row."""
+    return ApprovalRequestResponse(
+        id=str(row["id"]),
+        workflow_execution_id=(
+            str(row["workflow_execution_id"]) if row.get("workflow_execution_id") else None
+        ),
+        request_type=ApprovalRequestType(row["request_type"]),
+        entity_type=row["entity_type"],
+        entity_id=row["entity_id"],
+        title=row["title"],
+        description=row.get("description") or "",
+        requested_by=str(row["requested_by"]) if row.get("requested_by") else None,
+        assigned_role=row.get("assigned_role") or "admin",
+        target_user_id=str(row["target_user_id"]) if row.get("target_user_id") else None,
+        status=ApprovalStatus(row["status"]),
+        decision_note=row.get("decision_note"),
+        decided_by=str(row["decided_by"]) if row.get("decided_by") else None,
+        decided_at=row.get("decided_at"),
+        metadata=dict(row.get("metadata") or {}),
+        created_at=row["created_at"],
     )
 
 

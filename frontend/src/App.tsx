@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react'
 import { AgentConciergePanel } from './components/AgentConciergePanel'
+import { AIControlCenterPanel } from './components/AIControlCenterPanel'
 import { AuthForm } from './components/AuthForm'
 import { CommunityInfoPanel } from './components/CommunityInfoPanel'
 import { ComplaintForm } from './components/ComplaintForm'
@@ -60,6 +61,8 @@ import {
   fetchVendors,
   fetchVisitors,
   fetchWorkOrders,
+  markAllNotificationsRead,
+  markNotificationRead,
 } from './lib/api'
 import { supabase } from './lib/supabase'
 import type {
@@ -102,6 +105,7 @@ type TabKey =
   | 'facilities'
   | 'concierge'
   | 'work_orders'
+  | 'ai_control'
   | 'notifications'
 
 interface NavItem {
@@ -125,6 +129,7 @@ const ROLE_TABS: Record<UserRole, NavItem[]> = {
     { key: 'notifications', label: 'Notifications', icon: Bell },
   ],
   admin: [
+    { key: 'ai_control', label: 'AI Control Center', icon: ShieldCheck },
     { key: 'concierge', label: 'AI Concierge', icon: Bot },
     { key: 'complaints', label: 'Complaints', icon: Wrench },
     { key: 'work_orders', label: 'Maintenance Dispatch', icon: Activity },
@@ -165,6 +170,7 @@ export function App() {
   const [signingOut, setSigningOut] = useState(false)
   const [activeTab, setActiveTab] = useState<TabKey>('dashboard')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [bellOpen, setBellOpen] = useState(false)
 
   const [apartments, setApartments] = useState<ApartmentRecord[]>([])
   const [complaints, setComplaints] = useState<Complaint[]>([])
@@ -323,6 +329,47 @@ export function App() {
       void loadWorkspace(accessToken)
     }
   }, [accessToken, loadWorkspace])
+
+  // Subscribe to Supabase Realtime notifications for the signed-in user
+  useEffect(() => {
+    const client = supabase
+    if (!client || !user || !accessToken) return
+    const channel = client
+      .channel(`nestly-notifs-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'notifications',
+          filter: `recipient_id=eq.${user.id}`,
+        },
+        (payload) => {
+          void fetchNotifications(accessToken).then((r) => {
+            setNotifications(r.items)
+            setUnreadCount(r.unread_count)
+          })
+          const row = payload.new as { title?: string; body?: string } | undefined
+          if (
+            row?.title &&
+            typeof window !== 'undefined' &&
+            'Notification' in window &&
+            window.Notification.permission === 'granted'
+          ) {
+            try {
+              new window.Notification(row.title, { body: row.body ?? '' })
+            } catch {
+              // ignore push notification restrictions
+            }
+          }
+        },
+      )
+      .subscribe()
+
+    return () => {
+      void client.removeChannel(channel)
+    }
+  }, [user, accessToken])
 
   async function handleSignOut() {
     if (!supabase) return
@@ -545,11 +592,12 @@ export function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="relative flex items-center gap-2.5">
             <button
               type="button"
-              onClick={() => navigateTo('notifications')}
+              onClick={() => setBellOpen((prev) => !prev)}
               className="relative inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              aria-label="Toggle notifications menu"
             >
               <Bell className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Alerts</span>
@@ -559,6 +607,75 @@ export function App() {
                 </span>
               )}
             </button>
+
+            {bellOpen && (
+              <div className="absolute right-0 top-11 z-50 w-80 max-w-[90vw] rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <span className="text-xs font-semibold text-slate-900">
+                    Notifications ({unreadCount} unread)
+                  </span>
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void markAllNotificationsRead(accessToken).then(() =>
+                          refreshRoleData(accessToken, user),
+                        )
+                      }}
+                      className="text-[11px] font-medium text-indigo-600 hover:underline"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                <div className="mt-2 max-h-72 space-y-1.5 overflow-y-auto">
+                  {notifications.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-slate-400">
+                      No notifications yet.
+                    </p>
+                  ) : (
+                    notifications.slice(0, 6).map((n) => (
+                      <div
+                        key={n.id}
+                        onClick={() => {
+                          if (!n.read_at) {
+                            void markNotificationRead(accessToken, n.id).then(() =>
+                              refreshRoleData(accessToken, user),
+                            )
+                          }
+                          setBellOpen(false)
+                          if (n.deep_link) navigateTo(n.deep_link)
+                          else navigateTo('notifications')
+                        }}
+                        className={`cursor-pointer rounded-xl border p-2.5 text-xs transition hover:bg-slate-50 ${
+                          n.read_at
+                            ? 'border-slate-100 bg-white'
+                            : 'border-indigo-200 bg-indigo-50/40'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate font-semibold text-slate-900">{n.title}</span>
+                          {!n.read_at && (
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-indigo-600" />
+                          )}
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-600">{n.body}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBellOpen(false)
+                    navigateTo('notifications')
+                  }}
+                  className="mt-2 w-full rounded-xl bg-slate-900 py-1.5 text-center text-xs font-medium text-white hover:bg-slate-800"
+                >
+                  Open Notification Center
+                </button>
+              </div>
+            )}
           </div>
         </header>
 
@@ -572,12 +689,21 @@ export function App() {
 
           {activeTab === 'dashboard' && user.role === 'resident' && (
             <ResidentDashboardPanel
+              accessToken={accessToken}
               user={user}
               dashboard={residentDashboard}
               loading={loadingDomain}
               error={null}
               onRefresh={() => void refreshRoleData(accessToken, user)}
               onNavigate={navigateTo}
+            />
+          )}
+
+          {activeTab === 'ai_control' && user.role === 'admin' && (
+            <AIControlCenterPanel
+              accessToken={accessToken}
+              user={user}
+              onRefreshParent={() => void refreshRoleData(accessToken, user)}
             />
           )}
 
@@ -739,6 +865,7 @@ export function App() {
               auditLogs={auditLogs}
               loading={loadingDomain}
               onRefresh={() => void refreshRoleData(accessToken, user)}
+              onNavigate={navigateTo}
             />
           )}
         </main>

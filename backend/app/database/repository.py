@@ -8,8 +8,11 @@ from fastapi import status
 from app.core.config import Settings
 from app.core.security import ApiError
 from app.database.mappers import (
+    map_agent_execution_record,
     map_agent_log,
+    map_ai_agent,
     map_apartment,
+    map_approval_request,
     map_audit_log,
     map_booking,
     map_cart_item,
@@ -27,6 +30,7 @@ from app.database.mappers import (
     map_group_campaign,
     map_group_order,
     map_notification,
+    map_notification_preference,
     map_security_alert,
     map_technician,
     map_vendor,
@@ -34,6 +38,9 @@ from app.database.mappers import (
     map_visitor,
     map_visitor_entry_log,
     map_work_order,
+    map_workflow_definition,
+    map_workflow_execution,
+    map_workflow_step,
 )
 from app.database.supabase_client import create_server_supabase_client
 from app.schemas.auth import ApartmentRecord, ApartmentSummary, CurrentUserResponse, UserRole
@@ -73,9 +80,20 @@ from app.schemas.grocery_marketplace import (
     MarketplaceOrderStatus,
 )
 from app.schemas.platform import (
+    AgentExecutionRecordResponse,
     AgentExecutionSummary,
+    AIAgentResponse,
+    ApprovalRequestResponse,
+    ApprovalRequestType,
+    ApprovalStatus,
     AuditLogResponse,
+    NotificationPreferenceResponse,
+    NotificationPreferenceUpdate,
     NotificationResponse,
+    WorkflowDefinitionResponse,
+    WorkflowExecutionResponse,
+    WorkflowExecutionStepResponse,
+    WorkflowStatus,
 )
 from app.schemas.resident import (
     CommunityContactResponse,
@@ -471,8 +489,16 @@ class DataRepository(Protocol):
         body: str,
         delivery_status: str = "sent",
         safe_error_details: str | None = None,
+        category: str = "general",
+        priority: str = "normal",
+        deep_link: str | None = None,
+        dedupe_key: str | None = None,
         access_token: str | None = None,
     ) -> NotificationResponse: ...
+
+    def notification_exists_by_dedupe_key(
+        self, recipient_id: str, dedupe_key: str, access_token: str | None = None
+    ) -> bool: ...
 
     def list_notifications(
         self, recipient_id: str, limit: int = 30, access_token: str | None = None
@@ -481,6 +507,155 @@ class DataRepository(Protocol):
     def mark_notification_read(
         self, notification_id: str, recipient_id: str, access_token: str | None = None
     ) -> NotificationResponse | None: ...
+
+    def mark_all_notifications_read(
+        self, recipient_id: str, access_token: str | None = None
+    ) -> int: ...
+
+    def get_notification_preferences(
+        self, user_id: str, access_token: str | None = None
+    ) -> NotificationPreferenceResponse: ...
+
+    def upsert_notification_preferences(
+        self,
+        user_id: str,
+        payload: NotificationPreferenceUpdate,
+        access_token: str | None = None,
+    ) -> NotificationPreferenceResponse: ...
+
+    def list_ai_agents(
+        self, access_token: str | None = None
+    ) -> list[AIAgentResponse]: ...
+
+    def get_ai_agent(
+        self, agent_key: str, access_token: str | None = None
+    ) -> AIAgentResponse | None: ...
+
+    def set_ai_agent_enabled(
+        self, agent_key: str, enabled: bool, access_token: str | None = None
+    ) -> AIAgentResponse | None: ...
+
+    def record_agent_execution(
+        self,
+        execution_id: str,
+        actor_id: str,
+        actor_role: str,
+        domain: str,
+        specialist_agent: str,
+        intent: str,
+        trigger_event: str | None,
+        llm_mode: str,
+        approval_state: str,
+        exec_status: str,
+        summary: str,
+        duration_ms: int,
+        started_at: datetime,
+        finished_at: datetime,
+        access_token: str | None = None,
+    ) -> AgentExecutionRecordResponse: ...
+
+    def list_agent_executions(
+        self,
+        actor_id: str | None = None,
+        limit: int = 60,
+        access_token: str | None = None,
+    ) -> list[AgentExecutionRecordResponse]: ...
+
+    def list_workflow_definitions(
+        self, access_token: str | None = None
+    ) -> list[WorkflowDefinitionResponse]: ...
+
+    def get_workflow_execution_by_idempotency(
+        self, idempotency_key: str, access_token: str | None = None
+    ) -> WorkflowExecutionResponse | None: ...
+
+    def create_workflow_execution(
+        self,
+        workflow_id: str | None,
+        workflow_key: str,
+        trigger_event: str,
+        entity_type: str,
+        entity_id: str,
+        actor_id: str,
+        idempotency_key: str | None,
+        max_retries: int,
+        context: dict[str, Any],
+        access_token: str | None = None,
+    ) -> WorkflowExecutionResponse: ...
+
+    def update_workflow_execution(
+        self,
+        execution_id: str,
+        new_status: WorkflowStatus,
+        retry_count: int | None = None,
+        error_message: str | None = None,
+        finished: bool = False,
+        access_token: str | None = None,
+    ) -> WorkflowExecutionResponse | None: ...
+
+    def list_workflow_executions(
+        self,
+        actor_id: str | None = None,
+        limit: int = 60,
+        access_token: str | None = None,
+    ) -> list[WorkflowExecutionResponse]: ...
+
+    def get_workflow_execution_by_id(
+        self, execution_id: str, access_token: str | None = None
+    ) -> WorkflowExecutionResponse | None: ...
+
+    def create_workflow_step(
+        self,
+        workflow_execution_id: str,
+        step_order: int,
+        step_name: str,
+        action_type: str,
+        agent_key: str | None,
+        tool_name: str | None,
+        step_status: str,
+        input_summary: dict[str, Any],
+        output_summary: dict[str, Any],
+        error_message: str | None = None,
+        duration_ms: int = 0,
+        finished: bool = True,
+        access_token: str | None = None,
+    ) -> WorkflowExecutionStepResponse: ...
+
+    def create_approval_request(
+        self,
+        workflow_execution_id: str | None,
+        request_type: ApprovalRequestType,
+        entity_type: str,
+        entity_id: str,
+        title: str,
+        description: str,
+        requested_by: str | None,
+        assigned_role: str,
+        target_user_id: str | None,
+        metadata: dict[str, Any] | None = None,
+        access_token: str | None = None,
+    ) -> ApprovalRequestResponse: ...
+
+    def list_approval_requests(
+        self,
+        assigned_role: str | None = None,
+        target_user_id: str | None = None,
+        limit: int = 60,
+        access_token: str | None = None,
+    ) -> list[ApprovalRequestResponse]: ...
+
+    def get_approval_request_by_id(
+        self, approval_id: str, access_token: str | None = None
+    ) -> ApprovalRequestResponse | None: ...
+
+    def decide_approval_request(
+        self,
+        approval_id: str,
+        decision: ApprovalStatus,
+        decided_by: str,
+        note: str | None = None,
+        access_token: str | None = None,
+    ) -> ApprovalRequestResponse | None: ...
 
     def record_audit_log(
         self,
@@ -1909,25 +2084,52 @@ class SupabaseRepository:
         body: str,
         delivery_status: str = "sent",
         safe_error_details: str | None = None,
+        category: str = "general",
+        priority: str = "normal",
+        deep_link: str | None = None,
+        dedupe_key: str | None = None,
         access_token: str | None = None,
     ) -> NotificationResponse:
-        res = (
-            self._client(access_token)
-            .table("notifications")
-            .insert(
-                {
-                    "recipient_id": recipient_id,
-                    "channel": channel,
-                    "event_type": event_type,
-                    "title": title,
-                    "body": body,
-                    "delivery_status": delivery_status,
-                    "safe_error_details": safe_error_details,
-                }
-            )
-            .execute()
-        )
+        row: dict[str, Any] = {
+            "recipient_id": recipient_id,
+            "channel": channel,
+            "event_type": event_type,
+            "category": category,
+            "priority": priority,
+            "deep_link": deep_link,
+            "dedupe_key": dedupe_key,
+            "title": title,
+            "body": body,
+            "delivery_status": delivery_status,
+            "safe_error_details": safe_error_details,
+        }
+        try:
+            res = self._client(access_token).table("notifications").insert(row).execute()
+        except Exception as exc:
+            if "42703" not in str(exc) and "does not exist" not in str(exc):
+                raise
+            # Fallback if older notifications table lacks extended columns
+            for k in ("category", "priority", "deep_link", "dedupe_key"):
+                row.pop(k, None)
+            res = self._client(access_token).table("notifications").insert(row).execute()
         return map_notification(res.data[0])
+
+    def notification_exists_by_dedupe_key(
+        self, recipient_id: str, dedupe_key: str, access_token: str | None = None
+    ) -> bool:
+        try:
+            res = (
+                self._client(access_token)
+                .table("notifications")
+                .select("id")
+                .eq("recipient_id", recipient_id)
+                .eq("dedupe_key", dedupe_key)
+                .limit(1)
+                .execute()
+            )
+            return bool(res.data)
+        except Exception:
+            return False
 
     def list_notifications(
         self, recipient_id: str, limit: int = 30, access_token: str | None = None
@@ -1956,6 +2158,59 @@ class SupabaseRepository:
         )
         rows = res.data or []
         return map_notification(rows[0]) if rows else None
+
+    def mark_all_notifications_read(
+        self, recipient_id: str, access_token: str | None = None
+    ) -> int:
+        res = (
+            self._client(access_token)
+            .table("notifications")
+            .update({"read_at": datetime.now(timezone.utc).isoformat()})
+            .eq("recipient_id", recipient_id)
+            .is_("read_at", "null")
+            .execute()
+        )
+        return len(res.data or [])
+
+    def get_notification_preferences(
+        self, user_id: str, access_token: str | None = None
+    ) -> NotificationPreferenceResponse:
+        res = (
+            self._client(access_token)
+            .table("notification_preferences")
+            .select("*")
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        if rows:
+            return map_notification_preference(rows[0])
+        return NotificationPreferenceResponse(user_id=user_id)
+
+    def upsert_notification_preferences(
+        self,
+        user_id: str,
+        payload: NotificationPreferenceUpdate,
+        access_token: str | None = None,
+    ) -> NotificationPreferenceResponse:
+        current = self.get_notification_preferences(user_id, access_token)
+        row = {
+            "user_id": user_id,
+            "in_app_enabled": payload.in_app_enabled if payload.in_app_enabled is not None else current.in_app_enabled,
+            "realtime_enabled": payload.realtime_enabled if payload.realtime_enabled is not None else current.realtime_enabled,
+            "email_enabled": payload.email_enabled if payload.email_enabled is not None else current.email_enabled,
+            "push_enabled": payload.push_enabled if payload.push_enabled is not None else current.push_enabled,
+            "quiet_hours_start": payload.quiet_hours_start if payload.quiet_hours_start is not None else current.quiet_hours_start,
+            "quiet_hours_end": payload.quiet_hours_end if payload.quiet_hours_end is not None else current.quiet_hours_end,
+        }
+        res = (
+            self._client(access_token)
+            .table("notification_preferences")
+            .upsert(row, on_conflict="user_id")
+            .execute()
+        )
+        return map_notification_preference(res.data[0])
 
     def record_audit_log(
         self,
@@ -2861,3 +3116,331 @@ class SupabaseRepository:
             {"status": new_status.value}
         ).eq("id", campaign_id).execute()
         return self.get_group_campaign_by_id(campaign_id, access_token)
+
+    def list_ai_agents(
+        self, access_token: str | None = None
+    ) -> list[AIAgentResponse]:
+        res = (
+            self._client(access_token)
+            .table("ai_agents")
+            .select("*")
+            .order("display_name")
+            .execute()
+        )
+        return [map_ai_agent(r) for r in (res.data or [])]
+
+    def get_ai_agent(
+        self, agent_key: str, access_token: str | None = None
+    ) -> AIAgentResponse | None:
+        res = (
+            self._client(access_token)
+            .table("ai_agents")
+            .select("*")
+            .eq("agent_key", agent_key)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_ai_agent(rows[0]) if rows else None
+
+    def set_ai_agent_enabled(
+        self, agent_key: str, enabled: bool, access_token: str | None = None
+    ) -> AIAgentResponse | None:
+        self._client(access_token).table("ai_agents").update({"enabled": enabled}).eq(
+            "agent_key", agent_key
+        ).execute()
+        return self.get_ai_agent(agent_key, access_token)
+
+    def record_agent_execution(
+        self,
+        execution_id: str,
+        actor_id: str,
+        actor_role: str,
+        domain: str,
+        specialist_agent: str,
+        intent: str,
+        trigger_event: str | None,
+        llm_mode: str,
+        approval_state: str,
+        exec_status: str,
+        summary: str,
+        duration_ms: int,
+        started_at: datetime,
+        finished_at: datetime,
+        access_token: str | None = None,
+    ) -> AgentExecutionRecordResponse:
+        res = (
+            self._client(access_token)
+            .table("agent_executions")
+            .upsert(
+                {
+                    "execution_id": execution_id,
+                    "actor_id": actor_id,
+                    "actor_role": actor_role,
+                    "domain": domain,
+                    "specialist_agent": specialist_agent,
+                    "intent": intent,
+                    "trigger_event": trigger_event,
+                    "llm_mode": llm_mode,
+                    "approval_state": approval_state,
+                    "status": exec_status,
+                    "summary": summary[:1000],
+                    "duration_ms": duration_ms,
+                    "started_at": started_at.isoformat(),
+                    "finished_at": finished_at.isoformat(),
+                },
+                on_conflict="execution_id",
+            )
+            .execute()
+        )
+        return map_agent_execution_record(res.data[0])
+
+    def list_agent_executions(
+        self,
+        actor_id: str | None = None,
+        limit: int = 60,
+        access_token: str | None = None,
+    ) -> list[AgentExecutionRecordResponse]:
+        q = self._client(access_token).table("agent_executions").select("*")
+        if actor_id:
+            q = q.eq("actor_id", actor_id)
+        res = q.order("started_at", desc=True).limit(limit).execute()
+        return [map_agent_execution_record(r) for r in (res.data or [])]
+
+    def list_workflow_definitions(
+        self, access_token: str | None = None
+    ) -> list[WorkflowDefinitionResponse]:
+        res = (
+            self._client(access_token)
+            .table("workflow_definitions")
+            .select("*")
+            .order("name")
+            .execute()
+        )
+        return [map_workflow_definition(r) for r in (res.data or [])]
+
+    def get_workflow_execution_by_idempotency(
+        self, idempotency_key: str, access_token: str | None = None
+    ) -> WorkflowExecutionResponse | None:
+        res = (
+            self._client(access_token)
+            .table("workflow_executions")
+            .select("*, workflow_execution_steps(*)")
+            .eq("idempotency_key", idempotency_key)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_workflow_execution(rows[0]) if rows else None
+
+    def create_workflow_execution(
+        self,
+        workflow_id: str | None,
+        workflow_key: str,
+        trigger_event: str,
+        entity_type: str,
+        entity_id: str,
+        actor_id: str,
+        idempotency_key: str | None,
+        max_retries: int,
+        context: dict[str, Any],
+        access_token: str | None = None,
+    ) -> WorkflowExecutionResponse:
+        res = (
+            self._client(access_token)
+            .table("workflow_executions")
+            .insert(
+                {
+                    "workflow_id": workflow_id,
+                    "workflow_key": workflow_key,
+                    "trigger_event": trigger_event,
+                    "entity_type": entity_type,
+                    "entity_id": entity_id,
+                    "actor_id": actor_id,
+                    "idempotency_key": idempotency_key,
+                    "status": WorkflowStatus.RUNNING.value,
+                    "max_retries": max_retries,
+                    "context": context,
+                }
+            )
+            .execute()
+        )
+        created = self.get_workflow_execution_by_id(str(res.data[0]["id"]), access_token)
+        assert created is not None
+        return created
+
+    def update_workflow_execution(
+        self,
+        execution_id: str,
+        new_status: WorkflowStatus,
+        retry_count: int | None = None,
+        error_message: str | None = None,
+        finished: bool = False,
+        access_token: str | None = None,
+    ) -> WorkflowExecutionResponse | None:
+        updates: dict[str, Any] = {
+            "status": new_status.value,
+            "error_message": error_message,
+        }
+        if retry_count is not None:
+            updates["retry_count"] = retry_count
+        if finished:
+            updates["finished_at"] = datetime.now(timezone.utc).isoformat()
+        self._client(access_token).table("workflow_executions").update(updates).eq(
+            "id", execution_id
+        ).execute()
+        return self.get_workflow_execution_by_id(execution_id, access_token)
+
+    def list_workflow_executions(
+        self,
+        actor_id: str | None = None,
+        limit: int = 60,
+        access_token: str | None = None,
+    ) -> list[WorkflowExecutionResponse]:
+        q = (
+            self._client(access_token)
+            .table("workflow_executions")
+            .select("*, workflow_execution_steps(*)")
+        )
+        if actor_id:
+            q = q.eq("actor_id", actor_id)
+        res = q.order("created_at", desc=True).limit(limit).execute()
+        return [map_workflow_execution(r) for r in (res.data or [])]
+
+    def get_workflow_execution_by_id(
+        self, execution_id: str, access_token: str | None = None
+    ) -> WorkflowExecutionResponse | None:
+        res = (
+            self._client(access_token)
+            .table("workflow_executions")
+            .select("*, workflow_execution_steps(*)")
+            .eq("id", execution_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_workflow_execution(rows[0]) if rows else None
+
+    def create_workflow_step(
+        self,
+        workflow_execution_id: str,
+        step_order: int,
+        step_name: str,
+        action_type: str,
+        agent_key: str | None,
+        tool_name: str | None,
+        step_status: str,
+        input_summary: dict[str, Any],
+        output_summary: dict[str, Any],
+        error_message: str | None = None,
+        duration_ms: int = 0,
+        finished: bool = True,
+        access_token: str | None = None,
+    ) -> WorkflowExecutionStepResponse:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        res = (
+            self._client(access_token)
+            .table("workflow_execution_steps")
+            .insert(
+                {
+                    "workflow_execution_id": workflow_execution_id,
+                    "step_order": step_order,
+                    "step_name": step_name,
+                    "action_type": action_type,
+                    "agent_key": agent_key,
+                    "tool_name": tool_name,
+                    "status": step_status,
+                    "input_summary": input_summary,
+                    "output_summary": output_summary,
+                    "error_message": error_message,
+                    "duration_ms": duration_ms,
+                    "started_at": now_iso,
+                    "finished_at": now_iso if finished else None,
+                }
+            )
+            .execute()
+        )
+        return map_workflow_step(res.data[0])
+
+    def create_approval_request(
+        self,
+        workflow_execution_id: str | None,
+        request_type: ApprovalRequestType,
+        entity_type: str,
+        entity_id: str,
+        title: str,
+        description: str,
+        requested_by: str | None,
+        assigned_role: str,
+        target_user_id: str | None,
+        metadata: dict[str, Any] | None = None,
+        access_token: str | None = None,
+    ) -> ApprovalRequestResponse:
+        res = (
+            self._client(access_token)
+            .table("approval_requests")
+            .insert(
+                {
+                    "workflow_execution_id": workflow_execution_id,
+                    "request_type": request_type.value,
+                    "entity_type": entity_type,
+                    "entity_id": entity_id,
+                    "title": title,
+                    "description": description,
+                    "requested_by": requested_by,
+                    "assigned_role": assigned_role,
+                    "target_user_id": target_user_id,
+                    "status": ApprovalStatus.PENDING.value,
+                    "metadata": metadata or {},
+                }
+            )
+            .execute()
+        )
+        return map_approval_request(res.data[0])
+
+    def list_approval_requests(
+        self,
+        assigned_role: str | None = None,
+        target_user_id: str | None = None,
+        limit: int = 60,
+        access_token: str | None = None,
+    ) -> list[ApprovalRequestResponse]:
+        q = self._client(access_token).table("approval_requests").select("*")
+        if assigned_role:
+            q = q.eq("assigned_role", assigned_role)
+        if target_user_id:
+            q = q.eq("target_user_id", target_user_id)
+        res = q.order("created_at", desc=True).limit(limit).execute()
+        return [map_approval_request(r) for r in (res.data or [])]
+
+    def get_approval_request_by_id(
+        self, approval_id: str, access_token: str | None = None
+    ) -> ApprovalRequestResponse | None:
+        res = (
+            self._client(access_token)
+            .table("approval_requests")
+            .select("*")
+            .eq("id", approval_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return map_approval_request(rows[0]) if rows else None
+
+    def decide_approval_request(
+        self,
+        approval_id: str,
+        decision: ApprovalStatus,
+        decided_by: str,
+        note: str | None = None,
+        access_token: str | None = None,
+    ) -> ApprovalRequestResponse | None:
+        self._client(access_token).table("approval_requests").update(
+            {
+                "status": decision.value,
+                "decision_note": note,
+                "decided_by": decided_by,
+                "decided_at": datetime.now(timezone.utc).isoformat(),
+            }
+        ).eq("id", approval_id).execute()
+        return self.get_approval_request_by_id(approval_id, access_token)

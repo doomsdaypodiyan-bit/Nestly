@@ -21,8 +21,10 @@ from app.schemas.facility import (
     TimeSlotSummary,
     WeeklyAvailabilityDay,
 )
+from app.schemas.platform import WorkflowTriggerEvent
 from app.services.common import require_roles
 from app.services.notification_service import send_safe_notification
+from app.services.workflow_service import dispatch_domain_event
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -409,6 +411,15 @@ def create_booking(
             channel="email_sink",
             access_token=access_token,
         )
+    dispatch_domain_event(
+        actor=actor,
+        trigger_event=WorkflowTriggerEvent.BOOKING_CREATED,
+        entity_type="booking",
+        entity_id=booking.id,
+        repo=repo,
+        context={"facility_name": facility.name, "booking_reference": booking_ref, "skip_notify": True},
+        access_token=access_token,
+    )
     return booking
 
 
@@ -539,6 +550,15 @@ def cancel_booking(
                 )
 
     updated = repo.cancel_booking(booking_id, access_token)
+    dispatch_domain_event(
+        actor=actor,
+        trigger_event=WorkflowTriggerEvent.BOOKING_CANCELLED,
+        entity_type="booking",
+        entity_id=booking_id,
+        repo=repo,
+        context={"facility_name": existing.facility_name or "Facility", "skip_notify": True},
+        access_token=access_token,
+    )
     repo.record_audit_log(
         actor_id=actor.id,
         action="facility_booking_cancelled",
