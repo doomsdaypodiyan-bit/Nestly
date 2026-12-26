@@ -21,11 +21,16 @@ from app.schemas.complaint import (
     WorkOrderStatus,
     WorkOrderStatusUpdate,
 )
-from app.schemas.facility import BookingCreate
+from app.schemas.facility import BookingCreate, BookingStatus
 from app.schemas.grocery import GroceryRequestCreate, GroupOrderProposeRequest
 from app.schemas.grocery_marketplace import GroupCampaignCreate, GroupCampaignJoinRequest
-from app.schemas.security_ops import AlertSeverity, AlertType, SecurityAlertCreate
-from app.schemas.visitor import VisitorCreate
+from app.schemas.security_ops import (
+    AlertSeverity,
+    AlertType,
+    DeliveryStatus,
+    SecurityAlertCreate,
+)
+from app.schemas.visitor import VisitorCategory, VisitorCreate
 from app.services import (
     complaint_service,
     facility_service,
@@ -161,6 +166,42 @@ class ToolRegistry:
                 is_write=False,
                 description="Retrieve active community notices, upcoming events, and emergency contacts.",
                 handler=self._get_community_overview,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="get_resident_bookings",
+                domain="resident",
+                is_write=False,
+                description="Retrieve permitted facility bookings for the signed-in resident or admin.",
+                handler=self._get_resident_bookings,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="get_resident_deliveries",
+                domain="resident",
+                is_write=False,
+                description="Retrieve apartment deliveries logged at the security gate.",
+                handler=self._get_resident_deliveries,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="get_notifications",
+                domain="notification",
+                is_write=False,
+                description="Retrieve unread count and recent notifications for the signed-in user.",
+                handler=self._get_notifications,
+            )
+        )
+        self.register(
+            ToolDefinition(
+                name="mark_notifications_read",
+                domain="notification",
+                is_write=True,
+                description="Mark one or all unread notifications as read for the signed-in user.",
+                handler=self._mark_notifications_read,
             )
         )
         self.register(
@@ -416,6 +457,15 @@ class ToolRegistry:
         )
         self.register(
             ToolDefinition(
+                name="recommend_facility_slots",
+                domain="facility",
+                is_write=False,
+                description="Recommend open time slots for a facility and date based on live bookings.",
+                handler=self._recommend_facility_slots,
+            )
+        )
+        self.register(
+            ToolDefinition(
                 name="create_booking",
                 domain="facility",
                 is_write=True,
@@ -490,9 +540,45 @@ class ToolRegistry:
         )
 
     def _assign_technician(self, args, actor, settings, repo, access_token) -> ToolResult:
+        raw_cid = args.get("complaint_id")
+        if not raw_cid:
+            listed = complaint_service.list_permitted_complaints(
+                actor, repo, limit=25, offset=0, access_token=access_token
+            )
+            open_comp = next(
+                (
+                    c
+                    for c in listed.items
+                    if c.status.value in {"submitted", "triaged"}
+                ),
+                None,
+            )
+            if open_comp is None:
+                return ToolResult(
+                    success=False,
+                    error_code="NO_OPEN_COMPLAINT",
+                    message="No unassigned open complaints found to dispatch.",
+                )
+            raw_cid = open_comp.id
+
+        comp = complaint_service.get_permitted_complaint(actor, str(raw_cid), repo, access_token)
+        raw_tid = args.get("technician_id")
+        if not raw_tid:
+            eligible = maintenance_service.get_eligible_technicians(
+                actor, comp.category, repo, access_token
+            )
+            if not eligible:
+                return ToolResult(
+                    success=False,
+                    error_code="NO_AVAILABLE_TECHNICIAN",
+                    message="No available technicians found; escalation required.",
+                    retryable=False,
+                )
+            raw_tid = eligible[0].technician.id
+
         payload = WorkOrderCreate(
-            complaint_id=UUID(str(args["complaint_id"])),
-            technician_id=UUID(str(args["technician_id"])),
+            complaint_id=UUID(str(raw_cid)),
+            technician_id=UUID(str(raw_tid)),
         )
         wo = maintenance_service.assign_work_order(actor, payload, repo, access_token)
         return ToolResult(
@@ -564,9 +650,23 @@ class ToolRegistry:
             if args.get("expiry_at")
             else expected_at + timedelta(hours=4)
         )
+        raw_cat = str(args.get("visitor_category") or "").lower()
+        purpose_lower = str(args.get("purpose") or "").lower()
+        if raw_cat in {c.value for c in VisitorCategory}:
+            cat = VisitorCategory(raw_cat)
+        elif any(w in purpose_lower for w in ("deliver", "package", "parcel", "courier", "food")):
+            cat = VisitorCategory.DELIVERY
+        elif any(w in purpose_lower for w in ("cab", "taxi", "uber", "ola", "ride")):
+            cat = VisitorCategory.CAB
+        elif any(w in purpose_lower for w in ("plumb", "electric", "repair", "technician", "service", "clean")):
+            cat = VisitorCategory.SERVICE_PROVIDER
+        else:
+            cat = VisitorCategory.GUEST
+
         payload = VisitorCreate(
             host_apartment_id=UUID(apt_id),
             visitor_name=str(args.get("visitor_name", "Guest")),
+            visitor_category=cat,
             purpose=str(args.get("purpose", "Resident visit")),
             expected_at=expected_at,
             expiry_at=expiry_at,
@@ -724,7 +824,9 @@ class ToolRegistry:
         )
 
     def _list_facilities(self, args, actor, settings, repo, access_token) -> ToolResult:
-        facs = facility_service.list_facilities(repo, access_token)
+        facs = facility_service.list_facilities(
+            repo, include_inactive=False, access_token=access_token
+        )
         return ToolResult(
             success=True,
             data=[f.model_dump(mode="json") for f in facs],
@@ -732,7 +834,9 @@ class ToolRegistry:
         )
 
     def _check_facility_availability(self, args, actor, settings, repo, access_token) -> ToolResult:
-        facs = facility_service.list_facilities(repo, access_token)
+        facs = facility_service.list_facilities(
+            repo, include_inactive=False, access_token=access_token
+        )
         fid = args.get("facility_id") or (facs[0].id if facs else None)
         if not fid:
             return ToolResult(
@@ -746,18 +850,71 @@ class ToolRegistry:
             else date.today() + timedelta(days=1)
         )
         avail = facility_service.get_facility_availability(str(fid), target_d, repo, access_token)
+        open_count = sum(1 for s in avail.time_slots if s.available)
         return ToolResult(
             success=True,
             data=avail.model_dump(mode="json"),
             message=(
                 f"{avail.facility.name} on {avail.date}: "
-                f"{len(avail.confirmed_bookings)} confirmed booking(s)."
+                f"{len(avail.confirmed_bookings)} confirmed booking(s), {open_count} open slot(s)."
+            ),
+        )
+
+    def _recommend_facility_slots(self, args, actor, settings, repo, access_token) -> ToolResult:
+        facs = facility_service.list_facilities(
+            repo, include_inactive=False, access_token=access_token
+        )
+        if not facs:
+            return ToolResult(
+                success=False,
+                error_code="FACILITY_NOT_FOUND",
+                message="No active facilities found.",
+            )
+        fid = args.get("facility_id")
+        if not fid and args.get("facility_name"):
+            needle = str(args["facility_name"]).lower()
+            matched = next((f for f in facs if needle in f.name.lower()), None)
+            fid = matched.id if matched else facs[0].id
+        fid = str(fid or facs[0].id)
+        target_d = (
+            date.fromisoformat(args["date"])
+            if args.get("date")
+            else date.today() + timedelta(days=1)
+        )
+        avail = facility_service.get_facility_availability(fid, target_d, repo, access_token)
+        open_slots = [s for s in avail.time_slots if s.available]
+        recommended = [
+            {
+                "label": s.label,
+                "start_at": s.start_at.isoformat(),
+                "end_at": s.end_at.isoformat(),
+            }
+            for s in open_slots[:4]
+        ]
+        preview = ", ".join(item["label"] for item in recommended) or "none"
+        return ToolResult(
+            success=True,
+            data={
+                "facility_id": avail.facility.id,
+                "facility_name": avail.facility.name,
+                "date": avail.date,
+                "capacity": avail.facility.capacity,
+                "booking_charge": avail.facility.booking_charge,
+                "open_slots_count": len(open_slots),
+                "recommended_slots": recommended,
+            },
+            message=(
+                f"Recommended slots for {avail.facility.name} on {avail.date}: {preview}."
+                if recommended
+                else f"No open slots available for {avail.facility.name} on {avail.date}."
             ),
         )
 
     def _create_booking(self, args, actor, settings, repo, access_token) -> ToolResult:
         raw_fid = str(args.get("facility_id") or "")
-        facs = facility_service.list_facilities(repo, access_token)
+        facs = facility_service.list_facilities(
+            repo, include_inactive=False, access_token=access_token
+        )
         try:
             fac_uuid = UUID(raw_fid)
         except ValueError:
@@ -790,13 +947,32 @@ class ToolRegistry:
         )
 
     def _cancel_booking(self, args, actor, settings, repo, access_token) -> ToolResult:
-        cancelled = facility_service.cancel_booking(
-            actor, str(args["booking_id"]), repo, access_token
-        )
+        bid = str(args.get("booking_id") or "").strip()
+        if not bid:
+            listed = facility_service.list_bookings(actor, repo, limit=30, offset=0, access_token=access_token)
+            needle = str(args.get("facility_name") or "").lower()
+            candidate = next(
+                (
+                    b
+                    for b in listed.items
+                    if b.status in (BookingStatus.CONFIRMED, BookingStatus.PENDING_APPROVAL)
+                    and (not needle or needle in (b.facility_name or "").lower())
+                ),
+                None,
+            )
+            if candidate is None:
+                return ToolResult(
+                    success=False,
+                    error_code="BOOKING_NOT_FOUND",
+                    message="No active booking found to cancel.",
+                )
+            bid = candidate.id
+
+        cancelled = facility_service.cancel_booking(actor, bid, repo, access_token)
         return ToolResult(
             success=True,
             data=cancelled.model_dump(mode="json"),
-            message=f"Booking {cancelled.id[:8]} cancelled.",
+            message=f"Booking {cancelled.id[:8]} ({cancelled.facility_name or 'facility'}) cancelled.",
         )
 
     def _get_resident_profile(self, args, actor, settings, repo, access_token) -> ToolResult:
@@ -828,6 +1004,57 @@ class ToolRegistry:
                 f"Community overview: {len(info.notices)} notice(s), "
                 f"{len(info.events)} upcoming event(s), {len(info.contacts)} contact(s)."
             ),
+        )
+
+    def _get_resident_bookings(self, args, actor, settings, repo, access_token) -> ToolResult:
+        res = facility_service.list_bookings(actor, repo, limit=15, offset=0, access_token=access_token)
+        upcoming = [b for b in res.items if b.status in (BookingStatus.CONFIRMED, BookingStatus.PENDING_APPROVAL)]
+        return ToolResult(
+            success=True,
+            data={"total": res.total, "upcoming_count": len(upcoming), "items": [b.model_dump(mode="json") for b in res.items]},
+            message=f"Retrieved {res.total} booking(s) ({len(upcoming)} upcoming/pending).",
+        )
+
+    def _get_resident_deliveries(self, args, actor, settings, repo, access_token) -> ToolResult:
+        items = security_service.list_deliveries(actor, repo, access_token)
+        pending = [d for d in items if d.status != DeliveryStatus.COLLECTED]
+        return ToolResult(
+            success=True,
+            data={"total": len(items), "pending_collection": len(pending), "items": [d.model_dump(mode="json") for d in items]},
+            message=f"Retrieved {len(items)} delivery record(s) ({len(pending)} awaiting collection).",
+        )
+
+    def _get_notifications(self, args, actor, settings, repo, access_token) -> ToolResult:
+        res = notification_service.list_my_notifications(actor, repo, access_token)
+        items = res.items
+        category = args.get("category")
+        if category:
+            items = [n for n in items if n.category == str(category)]
+        if args.get("unread_only"):
+            items = [n for n in items if n.read_at is None]
+        return ToolResult(
+            success=True,
+            data={
+                "unread_count": res.unread_count,
+                "items": [n.model_dump(mode="json") for n in items[:15]],
+            },
+            message=f"You have {res.unread_count} unread notification(s) across {len(res.items)} total alert(s).",
+        )
+
+    def _mark_notifications_read(self, args, actor, settings, repo, access_token) -> ToolResult:
+        nid = args.get("notification_id")
+        if nid:
+            updated = notification_service.mark_notification_read(actor, str(nid), repo, access_token)
+            return ToolResult(
+                success=True,
+                data=updated.model_dump(mode="json"),
+                message=f"Marked notification '{updated.title}' as read.",
+            )
+        summary = notification_service.mark_all_notifications_read(actor, repo, access_token)
+        return ToolResult(
+            success=True,
+            data=summary,
+            message=f"Marked {summary.get('marked_read', 0)} unread notification(s) as read.",
         )
 
     def _notify_resident(self, args, actor, settings, repo, access_token) -> ToolResult:
@@ -868,12 +1095,28 @@ class ToolRegistry:
             anomalies.append(f"{len(overdue_inside)} checked-in visitor(s) past expiry window")
         if len(rejected) >= 2:
             anomalies.append(f"{len(rejected)} rejected visitor attempt(s) logged")
+        stale_deliveries = 0
+        if actor.role.value in ("security", "admin"):
+            try:
+                deliveries = repo.list_deliveries(apartment_ids=None, limit=100, access_token=access_token)
+                cutoff = now - timedelta(hours=24)
+                stale_deliveries = sum(
+                    1
+                    for d in deliveries
+                    if d.status in (DeliveryStatus.AT_GATE, DeliveryStatus.NOTIFIED)
+                    and d.received_at.replace(tzinfo=d.received_at.tzinfo or timezone.utc) < cutoff
+                )
+                if stale_deliveries:
+                    anomalies.append(f"{stale_deliveries} uncollected parcel(s) waiting >24h")
+            except Exception:
+                pass
         return ToolResult(
             success=True,
             data={
                 "checked_records": len(res.items),
                 "overdue_inside_count": len(overdue_inside),
                 "rejected_count": len(rejected),
+                "stale_deliveries_count": stale_deliveries,
                 "anomalies": anomalies,
             },
             message=(
@@ -899,11 +1142,41 @@ class ToolRegistry:
         )
 
     def _update_ticket_status(self, args, actor, settings, repo, access_token) -> ToolResult:
+        raw_wo_id = str(args.get("work_order_id") or "").strip()
+        target_status = WorkOrderStatus(str(args.get("status", "in_progress")))
+        if not raw_wo_id:
+            orders = maintenance_service.list_work_orders(
+                actor, repo, limit=25, offset=0, access_token=access_token
+            )
+            desired_prev = (
+                WorkOrderStatus.ASSIGNED
+                if target_status == WorkOrderStatus.IN_PROGRESS
+                else WorkOrderStatus.IN_PROGRESS
+            )
+            candidate = next(
+                (wo for wo in orders.items if wo.status == desired_prev),
+                next(
+                    (
+                        wo
+                        for wo in orders.items
+                        if wo.status in (WorkOrderStatus.ASSIGNED, WorkOrderStatus.IN_PROGRESS)
+                    ),
+                    None,
+                ),
+            )
+            if candidate is None:
+                return ToolResult(
+                    success=False,
+                    error_code="WORK_ORDER_NOT_FOUND",
+                    message="No eligible active work order found to update.",
+                )
+            raw_wo_id = candidate.id
+
         wo = maintenance_service.update_work_order_status(
             actor=actor,
-            work_order_id=str(args["work_order_id"]),
+            work_order_id=raw_wo_id,
             payload=WorkOrderStatusUpdate(
-                status=WorkOrderStatus(str(args.get("status", "in_progress"))),
+                status=target_status,
                 resolution_note=args.get("resolution_note"),
             ),
             repo=repo,

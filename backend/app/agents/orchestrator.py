@@ -237,10 +237,10 @@ class CommunityOrchestrator:
                 fac_hint = "unavailable"
             system_msg = (
                 "You are Nestly's Community Orchestrator planner. "
-                "Route the request to one domain: maintenance, visitor, procurement, or facility. "
+                "Route the request to one domain: resident, maintenance, visitor, procurement, facility, or notification. "
                 f"Pick 1-3 steps ONLY from these allowlisted tools: {allowed}. "
                 f"Today UTC date is {today_iso}; tomorrow is {tomorrow_iso}. Facilities: {fac_hint}. "
-                "IMPORTANT: AI cannot approve visitors or approve/commit group orders. "
+                "IMPORTANT: AI cannot approve visitors or approve/commit bulk supplier purchases. "
                 "Return JSON: {\"domain\": str, \"intent\": str, \"steps\": [{\"tool\": str, \"args\": object}]}."
             )
             resp = client.models.generate_content(
@@ -272,6 +272,46 @@ class CommunityOrchestrator:
         except Exception:
             return None
 
+    @staticmethod
+    def _parse_target_date(text: str) -> str:
+        iso_match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
+        if iso_match:
+            return iso_match.group(1)
+        if "day after tomorrow" in text:
+            return (date.today() + timedelta(days=2)).isoformat()
+        if "today" in text:
+            return date.today().isoformat()
+        return (date.today() + timedelta(days=1)).isoformat()
+
+    @staticmethod
+    def _infer_complaint_category_and_priority(text: str) -> tuple[str, str]:
+        if any(w in text for w in ("leak", "pipe", "sink", "water", "drain", "clog", "tap")):
+            cat = "plumbing"
+        elif any(w in text for w in ("light", "power", "flicker", "wire", "outlet", "switch", "breaker")):
+            cat = "electrical"
+        elif any(w in text for w in ("ac", "hvac", "cooling", "heating", "thermostat", "vent")):
+            cat = "hvac"
+        elif any(w in text for w in ("clean", "trash", "garbage", "sweep", "spill", "sanit")):
+            cat = "cleaning"
+        elif any(w in text for w in ("elevator", "lift")):
+            cat = "elevator"
+        elif any(w in text for w in ("lock", "cctv", "intercom", "alarm", "gate")):
+            cat = "security"
+        elif any(w in text for w in ("lobby", "hallway", "park", "corridor", "gym", "pool")):
+            cat = "common_area"
+        else:
+            cat = "other"
+
+        if any(w in text for w in ("fire", "smoke", "gas", "spark", "flood", "stuck in elevator", "no power", "urgent", "emergency")):
+            priority = "urgent"
+        elif any(w in text for w in ("leak", "broken", "burst", "blocked", "not working", "clog")):
+            priority = "high"
+        elif any(w in text for w in ("minor", "paint", "bulb", "cosmetic")):
+            priority = "low"
+        else:
+            priority = "medium"
+        return cat, priority
+
     def _deterministic_plan(
         self,
         state: AgentState,
@@ -282,11 +322,36 @@ class CommunityOrchestrator:
         text = state.user_request.lower()
         state.llm_mode = "deterministic_fallback"
 
+        # Notification Agent intent
+        if any(w in text for w in ("notification", "unread alert", "my alert", "check alert", "mark alerts read", "notify me", "remind me")):
+            state.domain = "notification"
+            state.specialist_agent = "notification_agent"
+            if "mark" in text and "read" in text:
+                state.intent = "mark_notifications_read"
+                state.plan = [{"tool": "mark_notifications_read", "args": {}}]
+                return
+            if any(w in text for w in ("notify me", "send notification", "remind me")):
+                state.intent = "notify_resident"
+                state.plan = [
+                    {
+                        "tool": "notify_resident",
+                        "args": {
+                            "title": "Nestly Reminder",
+                            "body": state.user_request[:240],
+                            "event_type": "agent_notification",
+                        },
+                    }
+                ]
+                return
+            state.intent = "get_notifications"
+            state.plan = [{"tool": "get_notifications", "args": {"unread_only": "unread" in text}}]
+            return
+
         # Visitor & security intent
         if any(w in text for w in ("visitor", "guest", "gate", "entry", "delivery person", "anomal", "incident", "suspicious", "emergency")):
             state.domain = "visitor"
             state.specialist_agent = "visitor_agent"
-            if any(w in text for w in ("anomal", "unusual", "suspicious scan")):
+            if any(w in text for w in ("anomal", "unusual", "suspicious scan", "gate scan")):
                 state.intent = "check_visitor_anomalies"
                 state.plan = [{"tool": "check_visitor_anomalies", "args": {}}]
                 return
@@ -323,6 +388,11 @@ class CommunityOrchestrator:
                     if matched_apt
                     else (actor.apartments[0].id if actor.apartments else (apts[0].id if apts else ""))
                 )
+                vis_cat = (
+                    "delivery"
+                    if any(w in text for w in ("deliver", "package", "parcel", "courier"))
+                    else ("cab" if any(w in text for w in ("cab", "taxi")) else "guest")
+                )
                 state.intent = "register_visitor"
                 state.plan = [
                     {"tool": "get_host_resident", "args": {"apartment_id": resolved_apt_id}},
@@ -331,6 +401,7 @@ class CommunityOrchestrator:
                         "args": {
                             "host_apartment_id": resolved_apt_id,
                             "visitor_name": visitor_name,
+                            "visitor_category": vis_cat,
                             "purpose": state.user_request[:120],
                         },
                     },
@@ -352,17 +423,31 @@ class CommunityOrchestrator:
                 "milk",
                 "bread",
                 "bakery",
+                "egg",
+                "apple",
+                "banana",
+                "coffee",
                 "procurement",
                 "group order",
                 "group buy",
                 "group purchase",
+                "campaign",
                 "bulk",
                 "demand",
             )
         ):
             state.domain = "procurement"
             state.specialist_agent = "procurement_agent"
-            if any(w in text for w in ("analyze", "demand", "recommend", "bulk")):
+            if any(w in text for w in ("recommend", "launch", "create")) and any(
+                w in text for w in ("group", "campaign", "bulk")
+            ):
+                state.intent = "recommend_group_purchases"
+                state.plan = [
+                    {"tool": "analyze_grocery_demand", "args": {}},
+                    {"tool": "recommend_group_purchases", "args": {}},
+                ]
+                return
+            if any(w in text for w in ("analyze", "demand", "bulk")):
                 state.intent = "analyze_grocery_demand"
                 state.plan = [
                     {"tool": "analyze_grocery_demand", "args": {}},
@@ -386,7 +471,17 @@ class CommunityOrchestrator:
                 qty_match = re.search(r"(\d+(?:\.\d+)?)\s*(kg|g|liter|l|pack|dozen|pcs)", text)
                 qty = float(qty_match.group(1)) if qty_match else 2.0
                 unit = qty_match.group(2) if qty_match else "kg"
-                item = "Organic Tomatoes" if "tomato" in text else ("Basmati Rice" if "rice" in text else "Groceries")
+                item_map = {
+                    "tomato": "Organic Tomatoes",
+                    "rice": "Basmati Rice",
+                    "bread": "Sourdough Bread",
+                    "milk": "Organic Whole Milk",
+                    "egg": "Farm Eggs",
+                    "apple": "Fresh Apples",
+                    "banana": "Organic Bananas",
+                    "coffee": "Ground Coffee",
+                }
+                item = next((label for kw, label in item_map.items() if kw in text), "Groceries")
                 state.intent = "submit_grocery_request"
                 state.plan = [
                     {
@@ -405,17 +500,47 @@ class CommunityOrchestrator:
             state.plan = [{"tool": "get_resident_orders", "args": {}}]
             return
 
+        # Resident bookings lookup (without booking/cancelling actions)
+        if any(w in text for w in ("my booking", "my reservation", "upcoming booking")) and not any(
+            w in text for w in ("cancel", "book ", "reserve")
+        ):
+            state.domain = "resident"
+            state.specialist_agent = "resident_agent"
+            state.intent = "get_resident_bookings"
+            state.plan = [{"tool": "get_resident_bookings", "args": {}}]
+            return
+
         # Facility booking intent
-        if any(w in text for w in ("book", "facility", "tennis", "clubhouse", "hall", "pod", "slot", "availability")):
+        if any(w in text for w in ("book", "reserve", "facility", "tennis", "clubhouse", "hall", "badminton", "gym", "pool", "pod", "slot", "availability")):
             state.domain = "facility"
             state.specialist_agent = "facility_agent"
-            facs = repo.list_facilities(access_token)
+            facs = repo.list_facilities(include_inactive=False, access_token=access_token)
             matched_fac = next(
-                (f for f in facs if any(tok in text for tok in f.name.lower().split())),
+                (f for f in facs if any(tok in text for tok in f.name.lower().split() if len(tok) > 2)),
                 facs[0] if facs else None,
             )
+            target_day = self._parse_target_date(text)
+
+            if "cancel" in text:
+                state.intent = "cancel_booking"
+                args = {"facility_name": matched_fac.name} if matched_fac else {}
+                state.plan = [{"tool": "cancel_booking", "args": args}]
+                return
+
+            if any(w in text for w in ("recommend", "available", "slot", "availability", "check")):
+                state.intent = "recommend_facility_slots"
+                args = (
+                    {"facility_id": matched_fac.id, "date": target_day}
+                    if matched_fac
+                    else {"date": target_day}
+                )
+                state.plan = [
+                    {"tool": "list_facilities", "args": {}},
+                    {"tool": "recommend_facility_slots", "args": args},
+                ]
+                return
+
             if any(w in text for w in ("book", "reserve")) and matched_fac is not None:
-                target_day = (date.today() + timedelta(days=1)).isoformat()
                 time_match = re.search(r"(\d{1,2}):(\d{2})\s*[-–to]+\s*(\d{1,2}):(\d{2})", text)
                 if time_match:
                     sh, sm, eh, em = time_match.groups()
@@ -438,18 +563,23 @@ class CommunityOrchestrator:
                     },
                 ]
                 return
+
             state.intent = "check_facility_availability"
-            args = {"facility_id": matched_fac.id} if matched_fac else {}
+            args = {"facility_id": matched_fac.id, "date": target_day} if matched_fac else {"date": target_day}
             state.plan = [
                 {"tool": "list_facilities", "args": {}},
                 {"tool": "check_facility_availability", "args": args},
             ]
             return
 
-        # Resident general profile & community info intent
-        if any(w in text for w in ("profile", "family", "community notice", "community event", "contact", "community service", "help me")):
+        # Resident general profile, deliveries & community info intent
+        if any(w in text for w in ("profile", "family", "deliveries", "package", "parcel", "community notice", "community event", "contact", "community service", "help me", "what can you do")):
             state.domain = "resident"
             state.specialist_agent = "resident_agent"
+            if any(w in text for w in ("deliveries", "package", "parcel")):
+                state.intent = "get_resident_deliveries"
+                state.plan = [{"tool": "get_resident_deliveries", "args": {}}]
+                return
             if any(w in text for w in ("notice", "event", "contact", "service")):
                 state.intent = "get_community_overview"
                 state.plan = [{"tool": "get_community_overview", "args": {}}]
@@ -461,6 +591,28 @@ class CommunityOrchestrator:
         # Default: Maintenance & complaints
         state.domain = "maintenance"
         state.specialist_agent = "maintenance_agent"
+        if any(w in text for w in ("assign", "dispatch")) and "technician" in text:
+            state.intent = "assign_technician"
+            state.plan = [
+                {"tool": "get_available_technicians", "args": {}},
+                {"tool": "assign_technician", "args": {}},
+            ]
+            return
+        if any(w in text for w in ("work order", "ticket")) and any(
+            w in text for w in ("in progress", "in_progress", "resolved", "resolve", "complete", "start")
+        ):
+            next_st = "resolved" if any(w in text for w in ("resolved", "resolve", "complete")) else "in_progress"
+            state.intent = "update_ticket_status"
+            state.plan = [
+                {
+                    "tool": "update_ticket_status",
+                    "args": {
+                        "status": next_st,
+                        "resolution_note": "Completed via Nestly Maintenance Agent" if next_st == "resolved" else None,
+                    },
+                }
+            ]
+            return
         if any(w in text for w in ("technician", "eligible", "mechanic", "plumber")):
             state.intent = "find_eligible_technicians"
             state.plan = [{"tool": "get_available_technicians", "args": {}}]
@@ -471,16 +623,12 @@ class CommunityOrchestrator:
             state.intent = "list_complaints"
             state.plan = [{"tool": "get_complaint", "args": {}}]
             return
-        if any(w in text for w in ("leak", "broken", "flicker", "clog", "repair", "issue", "complaint", "not working", "ac", "elevator")) and actor.role == UserRole.RESIDENT:
-            cat = "plumbing" if any(w in text for w in ("leak", "pipe", "sink", "water")) else (
-                "electrical" if any(w in text for w in ("light", "power", "flicker", "wire")) else (
-                    "hvac" if "ac" in text else "other"
-                )
-            )
+        if any(w in text for w in ("leak", "broken", "flicker", "clog", "repair", "issue", "complaint", "not working", "ac", "elevator", "trash", "lift")) and actor.role == UserRole.RESIDENT:
+            cat, priority = self._infer_complaint_category_and_priority(text)
             state.intent = "submit_and_classify_complaint"
             desc = state.user_request if len(state.user_request) >= 10 else f"Maintenance issue: {state.user_request}"
             state.plan = [
-                {"tool": "create_complaint", "args": {"category": cat, "description": desc, "priority": "medium"}},
+                {"tool": "create_complaint", "args": {"category": cat, "description": desc, "priority": priority}},
             ]
             return
 
@@ -548,9 +696,24 @@ class CommunityOrchestrator:
             )
             now = datetime.now(timezone.utc)
             safe_input = scrub_sensitive(args)
-            safe_output = {"message": result.message, "success": result.success}
-            if isinstance(result.data, dict) and "id" in result.data:
-                safe_output["entity_id"] = str(result.data["id"])
+            safe_output: dict[str, Any] = {"message": result.message, "success": result.success}
+            if isinstance(result.data, dict):
+                if "id" in result.data:
+                    safe_output["entity_id"] = str(result.data["id"])
+                for preview_key in (
+                    "facility_name",
+                    "date",
+                    "open_slots_count",
+                    "recommended_slots",
+                    "unread_count",
+                    "anomalies",
+                    "suggested_category",
+                    "suggested_priority",
+                    "campaign_reference",
+                ):
+                    if preview_key in result.data:
+                        safe_output[preview_key] = result.data[preview_key]
+            safe_output = scrub_sensitive(safe_output)
 
             state.traces.append(
                 AgentToolTrace(
