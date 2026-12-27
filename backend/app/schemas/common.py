@@ -12,6 +12,7 @@ class HealthResponse(BaseModel):
     version: str
     environment: str
     supabase_configured: bool
+    supabase_host: str | None = None
     timestamp: datetime
 
 

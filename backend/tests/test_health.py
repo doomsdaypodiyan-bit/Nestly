@@ -37,3 +37,17 @@ def test_production_cors_origin_regex_allows_vercel_deployments(monkeypatch) -> 
             )
     finally:
         get_settings.cache_clear()
+
+
+def test_settings_sanitizes_quoted_env_vars_and_exposes_supabase_host(monkeypatch) -> None:
+    monkeypatch.setenv("SUPABASE_URL", ' "https://example-ref.supabase.co/" ')
+    monkeypatch.setenv("SUPABASE_ANON_KEY", " 'anon-key-value' ")
+    get_settings.cache_clear()
+    try:
+        settings = get_settings()
+        assert settings.supabase_url == "https://example-ref.supabase.co"
+        assert settings.supabase_anon_key == "anon-key-value"
+        assert settings.supabase_host == "example-ref.supabase.co"
+        assert settings.supabase_configured is True
+    finally:
+        get_settings.cache_clear()

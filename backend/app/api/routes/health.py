@@ -21,5 +21,6 @@ def health_check(
         version=settings.app_version,
         environment=settings.environment,
         supabase_configured=settings.supabase_configured,
+        supabase_host=settings.supabase_host,
         timestamp=datetime.now(timezone.utc),
     )

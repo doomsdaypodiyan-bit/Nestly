@@ -90,19 +90,55 @@ async function requestJson<T>(
   accessToken: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-      ...(options.headers ?? {}),
-    },
-  })
+  const method = (options.method ?? 'GET').toUpperCase()
+  const maxAttempts = method === 'GET' ? 2 : 1
+  let response: Response | null = null
+  let lastNetworkErr: unknown = null
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      response = await fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+          ...(options.headers ?? {}),
+        },
+      })
+      if (attempt < maxAttempts && [502, 503, 504].includes(response.status)) {
+        await new Promise((resolve) => setTimeout(resolve, 1800))
+        continue
+      }
+      break
+    } catch (err) {
+      lastNetworkErr = err
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 1800))
+        continue
+      }
+      throw new ApiClientError(
+        `Backend server is waking up or unreachable (${err instanceof Error ? err.message : 'network error'}). Please wait a moment and retry.`,
+        503,
+        'BACKEND_UNREACHABLE',
+      )
+    }
+  }
+
+  if (!response) {
+    throw new ApiClientError(
+      `Backend request did not complete (${lastNetworkErr instanceof Error ? lastNetworkErr.message : 'network error'}).`,
+      503,
+      'BACKEND_UNREACHABLE',
+    )
+  }
 
   const payload = await response.json().catch(() => ({}))
   if (!response.ok) {
+    const fallbackMsg = [502, 503, 504].includes(response.status)
+      ? 'Backend server is starting up or temporarily unavailable. Please wait a few seconds and retry.'
+      : `Request failed with status ${response.status}`
     throw new ApiClientError(
-      payload?.detail || `Request failed with status ${response.status}`,
+      payload?.detail || fallbackMsg,
       response.status,
       payload?.error_code || 'HTTP_ERROR',
     )

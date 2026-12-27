@@ -2,10 +2,21 @@
 
 from functools import lru_cache
 from pathlib import Path
-from pydantic import Field
+from urllib.parse import urlparse
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ENV_FILE = Path(__file__).resolve().parent.parent.parent / ".env"
+
+
+def _clean_env_str(value: str) -> str:
+    cleaned = value.strip()
+    if len(cleaned) >= 2 and (
+        (cleaned.startswith('"') and cleaned.endswith('"'))
+        or (cleaned.startswith("'") and cleaned.endswith("'"))
+    ):
+        cleaned = cleaned[1:-1].strip()
+    return cleaned
 
 
 class Settings(BaseSettings):
@@ -31,10 +42,38 @@ class Settings(BaseSettings):
     cors_origin_regex: str = ""
     gemini_api_key: str = ""
 
+    @field_validator(
+        "environment",
+        "supabase_url",
+        "supabase_anon_key",
+        "supabase_service_role_key",
+        "cors_origins",
+        "cors_origin_regex",
+        "gemini_api_key",
+        mode="before",
+    )
+    @classmethod
+    def sanitize_env_strings(cls, value: object) -> object:
+        if isinstance(value, str):
+            return _clean_env_str(value)
+        return value
+
+    @field_validator("supabase_url", mode="after")
+    @classmethod
+    def normalize_supabase_url(cls, value: str) -> str:
+        return value.rstrip("/")
+
     @property
     def cors_origin_list(self) -> list[str]:
         """Parse comma-separated CORS origins into a clean list."""
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def supabase_host(self) -> str | None:
+        """Return safe public hostname of configured Supabase project."""
+        if not self.supabase_url:
+            return None
+        return urlparse(self.supabase_url).hostname
 
     @property
     def supabase_configured(self) -> bool:

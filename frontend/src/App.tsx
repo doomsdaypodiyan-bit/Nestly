@@ -506,14 +506,20 @@ export function App() {
     return (
       <div className="min-h-screen bg-slate-50">
         <Navbar user={null} onSignOut={handleSignOut} signingOut={signingOut} />
-        <div className="py-20 text-center text-sm text-slate-500">
-          Verifying identity and role with FastAPI...
+        <div className="px-4 py-20 text-center">
+          <p className="text-sm font-medium text-slate-700">
+            Verifying identity and role with FastAPI...
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500">
+            First request after idle on Render free tier may take up to 30–50 seconds.
+          </p>
         </div>
       </div>
     )
   }
 
   if (profileError || !user) {
+    const isTokenIssue = /token|session|expired|unauthorized/i.test(profileError ?? '')
     return (
       <div className="min-h-screen bg-slate-50">
         <Navbar user={null} onSignOut={handleSignOut} signingOut={signingOut} />
@@ -524,20 +530,26 @@ export function App() {
               <div>
                 <h2 className="text-sm font-semibold">Unable to load your Nestly profile</h2>
                 <p className="mt-1 text-sm">{profileError ?? 'Profile unavailable.'}</p>
-                <div className="mt-4 flex gap-2">
+                {isTokenIssue && (
+                  <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    Your saved browser token expired or belongs to an earlier session. Click{' '}
+                    <strong>Sign out &amp; Sign in again</strong> to refresh your session.
+                  </p>
+                )}
+                <div className="mt-4 flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => void loadWorkspace(accessToken)}
-                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white"
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
                     Retry
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleSignOut()}
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700"
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
                   >
-                    Sign out
+                    Sign out &amp; Sign in again
                   </button>
                 </div>
               </div>
