@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   AlertCircle,
@@ -21,10 +21,11 @@ import {
 } from 'lucide-react'
 import { AgentConciergePanel } from './components/AgentConciergePanel'
 import { AIControlCenterPanel } from './components/AIControlCenterPanel'
-import { AuthForm } from './components/AuthForm'
+import { AuthForm, type AuthExternalError } from './components/AuthForm'
 import { CommunityInfoPanel } from './components/CommunityInfoPanel'
 import { ComplaintForm } from './components/ComplaintForm'
 import { ComplaintList } from './components/ComplaintList'
+import { EntityLoginHub } from './components/EntityLoginHub'
 import { FacilitiesPanel } from './components/FacilitiesPanel'
 import { GroceryPanel } from './components/GroceryPanel'
 import { MaintenancePanel } from './components/MaintenancePanel'
@@ -64,6 +65,12 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
 } from './lib/api'
+import {
+  ENTITY_ORDER,
+  ENTITY_PORTALS,
+  parseAuthModeFromSearch,
+  parseEntityFromPath,
+} from './lib/entityPortals'
 import { supabase } from './lib/supabase'
 import type {
   ApartmentRecord,
@@ -171,6 +178,16 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('dashboard')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [bellOpen, setBellOpen] = useState(false)
+  const [loginEntity, setLoginEntity] = useState<UserRole | null>(() =>
+    parseEntityFromPath(window.location.pathname),
+  )
+  const [loginMode, setLoginMode] = useState<'signin' | 'signup'>(() =>
+    parseAuthModeFromSearch(window.location.search),
+  )
+  const [slideDirection, setSlideDirection] = useState<'forward' | 'backward'>('forward')
+  const [authMismatchError, setAuthMismatchError] = useState<AuthExternalError | null>(null)
+  const loginEntityRef = useRef<UserRole | null>(loginEntity)
+  loginEntityRef.current = loginEntity
 
   const [apartments, setApartments] = useState<ApartmentRecord[]>([])
   const [complaints, setComplaints] = useState<Complaint[]>([])
@@ -236,6 +253,45 @@ export function App() {
       listener.subscription.unsubscribe()
     }
   }, [])
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setLoginEntity(parseEntityFromPath(window.location.pathname))
+      setLoginMode(parseAuthModeFromSearch(window.location.search))
+      setAuthMismatchError(null)
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
+
+  const navigateLoginRoute = useCallback(
+    (role: UserRole | null, mode: 'signin' | 'signup' = 'signin') => {
+      if (role && loginEntityRef.current) {
+        const currentIdx = ENTITY_ORDER.indexOf(loginEntityRef.current)
+        const nextIdx = ENTITY_ORDER.indexOf(role)
+        const isWrapBackward = currentIdx === 0 && nextIdx === ENTITY_ORDER.length - 1
+        const isWrapForward = currentIdx === ENTITY_ORDER.length - 1 && nextIdx === 0
+        if (isWrapBackward) {
+          setSlideDirection('backward')
+        } else if (isWrapForward) {
+          setSlideDirection('forward')
+        } else {
+          setSlideDirection(nextIdx < currentIdx ? 'backward' : 'forward')
+        }
+      } else {
+        setSlideDirection('forward')
+      }
+      const nextPath = role ? ENTITY_PORTALS[role].path : '/'
+      const nextUrl = role && mode === 'signup' ? `${nextPath}?mode=signup` : nextPath
+      if (window.location.pathname + window.location.search !== nextUrl) {
+        window.history.pushState(null, '', nextUrl)
+      }
+      setLoginEntity(role)
+      setLoginMode(mode)
+      setAuthMismatchError(null)
+    },
+    [],
+  )
 
   const refreshRoleData = useCallback(async (token: string, actor: CurrentUser) => {
     setLoadingDomain(true)
@@ -303,7 +359,21 @@ export function App() {
       setLoadingProfile(true)
       setProfileError(null)
       try {
+        const expectedEntity = loginEntityRef.current
         const profile = await fetchCurrentUser(token)
+        if (expectedEntity && profile.role !== expectedEntity) {
+          setUser(null)
+          setAuthMismatchError({
+            message: `This account has the "${profile.role}" role and cannot sign in through the ${ENTITY_PORTALS[expectedEntity].portalTitle}.`,
+            actualRole: profile.role,
+          })
+          await supabase?.auth.signOut()
+          return
+        }
+        setAuthMismatchError(null)
+        if (window.location.pathname !== '/') {
+          window.history.replaceState(null, '', '/')
+        }
         setUser(profile)
         const defaultTab = ROLE_TABS[profile.role][0].key
         setActiveTab((prev) =>
@@ -373,9 +443,11 @@ export function App() {
 
   async function handleSignOut() {
     if (!supabase) return
+    const previousRole = user?.role ?? loginEntity
     setSigningOut(true)
     try {
       await supabase.auth.signOut()
+      navigateLoginRoute(previousRole ?? null, 'signin')
     } finally {
       setSigningOut(false)
     }
@@ -394,11 +466,37 @@ export function App() {
   }
 
   if (!accessToken) {
+    const isOpeningPage = !loginEntity
     return (
-      <div className="min-h-screen bg-slate-50">
-        <Navbar user={null} onSignOut={handleSignOut} signingOut={signingOut} />
-        <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-          <AuthForm />
+      <div
+        className={
+          isOpeningPage
+            ? 'min-h-screen bg-black text-white'
+            : 'min-h-screen bg-slate-50 text-slate-900'
+        }
+      >
+        <Navbar
+          user={null}
+          variant={isOpeningPage ? 'dark' : 'light'}
+          onSignOut={handleSignOut}
+          signingOut={signingOut}
+        />
+        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+          {loginEntity ? (
+            <AuthForm
+              entity={loginEntity}
+              initialMode={loginMode}
+              slideDirection={slideDirection}
+              externalError={authMismatchError}
+              onBackToHub={() => navigateLoginRoute(null)}
+              onSelectEntity={(role, mode = 'signin') => navigateLoginRoute(role, mode)}
+              onClearExternalError={() => setAuthMismatchError(null)}
+            />
+          ) : (
+            <EntityLoginHub
+              onSelectEntity={(role, mode = 'signin') => navigateLoginRoute(role, mode)}
+            />
+          )}
         </main>
       </div>
     )
@@ -488,11 +586,10 @@ export function App() {
                 key={tab.key}
                 type="button"
                 onClick={() => navigateTo(tab.key)}
-                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${
-                  active
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
+                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${active
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
               >
                 <span className="flex items-center gap-2.5">
                   <Icon className="h-4 w-4 shrink-0" />
@@ -500,9 +597,8 @@ export function App() {
                 </span>
                 {tab.key === 'notifications' && unreadCount > 0 && (
                   <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                      active ? 'bg-white text-slate-900' : 'bg-indigo-600 text-white'
-                    }`}
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${active ? 'bg-white text-slate-900' : 'bg-indigo-600 text-white'
+                      }`}
                   >
                     {unreadCount}
                   </span>
@@ -582,12 +678,11 @@ export function App() {
               </h2>
               <p className="text-[11px] text-slate-500">
                 {user.apartments[0]
-                  ? `Block ${user.apartments[0].block} · Unit ${user.apartments[0].unit_number}${
-                      user.apartments[0].floor_number
-                        ? ` · Floor ${user.apartments[0].floor_number}`
-                        : ''
-                    }`
-                  : 'Nestly Smart Residential Community'}
+                  ? `Block ${user.apartments[0].block} · Unit ${user.apartments[0].unit_number}${user.apartments[0].floor_number
+                    ? ` · Floor ${user.apartments[0].floor_number}`
+                    : ''
+                  }`
+                  : 'Nestly Astute Community Agent'}
               </p>
             </div>
           </div>
@@ -647,11 +742,10 @@ export function App() {
                           if (n.deep_link) navigateTo(n.deep_link)
                           else navigateTo('notifications')
                         }}
-                        className={`cursor-pointer rounded-xl border p-2.5 text-xs transition hover:bg-slate-50 ${
-                          n.read_at
-                            ? 'border-slate-100 bg-white'
-                            : 'border-indigo-200 bg-indigo-50/40'
-                        }`}
+                        className={`cursor-pointer rounded-xl border p-2.5 text-xs transition hover:bg-slate-50 ${n.read_at
+                          ? 'border-slate-100 bg-white'
+                          : 'border-indigo-200 bg-indigo-50/40'
+                          }`}
                       >
                         <div className="flex items-center justify-between gap-1">
                           <span className="truncate font-semibold text-slate-900">{n.title}</span>

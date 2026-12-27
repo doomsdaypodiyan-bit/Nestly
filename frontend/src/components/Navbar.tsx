@@ -4,6 +4,7 @@ import type { CurrentUser, UserRole } from '../types/nestly'
 interface NavbarProps {
   user: CurrentUser | null
   unreadCount?: number
+  variant?: 'light' | 'dark'
   onOpenNotifications?: () => void
   onSignOut: () => void
   signingOut: boolean
@@ -19,20 +20,43 @@ const ROLE_BADGE_STYLES: Record<UserRole, string> = {
 export function Navbar({
   user,
   unreadCount = 0,
+  variant = 'light',
   onOpenNotifications,
   onSignOut,
   signingOut,
 }: NavbarProps) {
+  const isDark = variant === 'dark'
+
   return (
-    <header className="border-b border-slate-200 bg-white">
+    <header
+      className={
+        isDark
+          ? 'border-b border-zinc-800/90 bg-black/95 backdrop-blur-md'
+          : 'border-b border-slate-200 bg-white'
+      }
+    >
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-white">
+          <div
+            className={
+              isDark
+                ? 'flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900 text-white'
+                : 'flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-white'
+            }
+          >
             <Building2 className="h-5 w-5" />
           </div>
           <div>
-            <span className="text-lg font-semibold tracking-tight text-slate-900">Nestly</span>
-            <p className="text-xs text-slate-500">Smart Residential Community Platform</p>
+            <span
+              className={`text-lg font-semibold tracking-tight ${
+                isDark ? 'text-white' : 'text-slate-900'
+              }`}
+            >
+              Nestly
+            </span>
+            <p className={`text-xs ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
+              Astute Community Agent
+            </p>
           </div>
         </div>
 
