@@ -40,7 +40,7 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json",
     )
 
-    cors_regex = (
+    cors_regex = settings.cors_origin_regex.strip() or (
         r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
         if settings.environment == "development"
         else None

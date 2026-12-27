@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     cors_origins: str = Field(
         default="http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174"
     )
+    cors_origin_regex: str = ""
     gemini_api_key: str = ""
 
     @property
