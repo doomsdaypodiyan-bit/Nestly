@@ -115,6 +115,11 @@ CREATE POLICY "profiles_select_own_or_admin"
     ON public.profiles FOR SELECT TO authenticated
     USING (id = auth.uid() OR public.current_user_role() = 'admin');
 
+DROP POLICY IF EXISTS "profiles_insert_own_resident" ON public.profiles;
+CREATE POLICY "profiles_insert_own_resident"
+    ON public.profiles FOR INSERT TO authenticated
+    WITH CHECK (id = auth.uid() AND role = 'resident');
+
 DROP POLICY IF EXISTS "profiles_update_own_or_admin" ON public.profiles;
 CREATE POLICY "profiles_update_own_or_admin"
     ON public.profiles FOR UPDATE TO authenticated

@@ -44,13 +44,19 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-    INSERT INTO public.profiles (id, role, display_name)
+    INSERT INTO public.profiles (id, role, display_name, avatar_url)
     VALUES (
         NEW.id,
         'resident',
         COALESCE(
             NULLIF(trim(NEW.raw_user_meta_data ->> 'display_name'), ''),
+            NULLIF(trim(NEW.raw_user_meta_data ->> 'full_name'), ''),
+            NULLIF(trim(NEW.raw_user_meta_data ->> 'name'), ''),
             split_part(COALESCE(NEW.email, 'resident'), '@', 1)
+        ),
+        COALESCE(
+            NULLIF(trim(NEW.raw_user_meta_data ->> 'avatar_url'), ''),
+            NULLIF(trim(NEW.raw_user_meta_data ->> 'picture'), '')
         )
     )
     ON CONFLICT (id) DO NOTHING;
@@ -63,6 +69,8 @@ CREATE TRIGGER on_auth_user_created
     AFTER INSERT ON auth.users
     FOR EACH ROW
     EXECUTE FUNCTION public.handle_new_user();
+
+REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
 
 CREATE TABLE IF NOT EXISTS public.apartments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

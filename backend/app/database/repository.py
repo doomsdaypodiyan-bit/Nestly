@@ -176,6 +176,15 @@ class DataRepository(Protocol):
         self, user_id: str, email: str | None, access_token: str | None = None
     ) -> CurrentUserResponse | None: ...
 
+    def ensure_resident_profile(
+        self,
+        user_id: str,
+        email: str | None,
+        display_name: str | None = None,
+        avatar_url: str | None = None,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse | None: ...
+
     def update_user_profile(
         self,
         user_id: str,
@@ -1061,6 +1070,53 @@ class SupabaseRepository:
             created_at=profile["created_at"],
             apartments=apartments,
         )
+
+    def ensure_resident_profile(
+        self,
+        user_id: str,
+        email: str | None,
+        display_name: str | None = None,
+        avatar_url: str | None = None,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse | None:
+        existing = self.get_user_profile(user_id, email, access_token)
+        if existing is not None:
+            return existing
+
+        resolved_name = (
+            (display_name or "").strip()[:100]
+            or (email.split("@")[0].strip()[:100] if email and "@" in email else "")
+            or "Nestly Resident"
+        )
+        client = self._client(access_token)
+        row: dict[str, Any] = {
+            "id": user_id,
+            "role": UserRole.RESIDENT.value,
+            "display_name": resolved_name,
+        }
+        if avatar_url and avatar_url.strip():
+            row["avatar_url"] = avatar_url.strip()
+
+        try:
+            client.table("profiles").upsert(
+                row,
+                on_conflict="id",
+                ignore_duplicates=True,
+            ).execute()
+        except Exception as exc:
+            if "42703" not in str(exc) and "does not exist" not in str(exc):
+                raise
+            client.table("profiles").upsert(
+                {
+                    "id": user_id,
+                    "role": UserRole.RESIDENT.value,
+                    "display_name": resolved_name,
+                },
+                on_conflict="id",
+                ignore_duplicates=True,
+            ).execute()
+
+        return self.get_user_profile(user_id, email, access_token)
 
     def update_user_profile(
         self,

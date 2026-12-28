@@ -11,12 +11,20 @@ def resolve_current_user(
     identity: AuthenticatedIdentity,
     repo: DataRepository,
 ) -> CurrentUserResponse:
-    """Load the authoritative server-side user profile and apartments."""
+    """Load or safely provision the authoritative server-side user profile and apartments."""
     profile = repo.get_user_profile(
         user_id=identity.user_id,
         email=identity.email,
         access_token=identity.access_token,
     )
+    if profile is None:
+        profile = repo.ensure_resident_profile(
+            user_id=identity.user_id,
+            email=identity.email,
+            display_name=identity.display_name,
+            avatar_url=identity.avatar_url,
+            access_token=identity.access_token,
+        )
     if profile is None:
         raise ApiError(
             status_code=status.HTTP_403_FORBIDDEN,

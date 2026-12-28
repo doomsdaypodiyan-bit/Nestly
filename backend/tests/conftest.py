@@ -160,6 +160,34 @@ class InMemoryTestRepository:
             return None
         return profile.model_copy(update={"email": email or profile.email})
 
+    def ensure_resident_profile(
+        self,
+        user_id: str,
+        email: str | None,
+        display_name: str | None = None,
+        avatar_url: str | None = None,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse | None:
+        existing = self.get_user_profile(user_id, email, access_token)
+        if existing is not None:
+            return existing
+        resolved_name = (
+            (display_name or "").strip()[:100]
+            or (email.split("@")[0].strip()[:100] if email and "@" in email else "")
+            or "Nestly Resident"
+        )
+        created = CurrentUserResponse(
+            id=user_id,
+            email=email,
+            role=UserRole.RESIDENT,
+            display_name=resolved_name,
+            avatar_url=avatar_url.strip() if avatar_url and avatar_url.strip() else None,
+            created_at=datetime.now(timezone.utc),
+            apartments=[],
+        )
+        self.profiles[user_id] = created
+        return created
+
     def update_user_profile(
         self,
         user_id: str,
@@ -1896,11 +1924,23 @@ class FakeTokenVerifier:
     """Maps static test tokens to verified user identities."""
 
     TOKEN_MAP = {
-        "token-resident-1": (RESIDENT_1_ID, "resident1@nestly.local"),
-        "token-resident-2": (RESIDENT_2_ID, "resident2@nestly.local"),
-        "token-admin": (ADMIN_ID, "admin@nestly.local"),
-        "token-security": (SECURITY_ID, "security@nestly.local"),
-        "token-technician": (TECHNICIAN_ID, "tech1@nestly.local"),
+        "token-resident-1": (RESIDENT_1_ID, "resident1@nestly.local", None, None),
+        "token-resident-2": (RESIDENT_2_ID, "resident2@nestly.local", None, None),
+        "token-admin": (ADMIN_ID, "admin@nestly.local", None, None),
+        "token-security": (SECURITY_ID, "security@nestly.local", None, None),
+        "token-technician": (TECHNICIAN_ID, "tech1@nestly.local", None, None),
+        "token-google-new": (
+            "99999999-9999-4999-8999-999999999999",
+            "new.google.user@gmail.com",
+            "Riya Sharma",
+            "https://lh3.googleusercontent.com/a/example-avatar",
+        ),
+        "token-google-linked-admin": (
+            ADMIN_ID,
+            "admin@nestly.local",
+            "Priya Google",
+            "https://lh3.googleusercontent.com/a/admin-avatar",
+        ),
     }
 
     def verify(self, token: str, settings: Settings) -> AuthenticatedIdentity:
@@ -1910,8 +1950,14 @@ class FakeTokenVerifier:
                 detail="Invalid or expired authentication token.",
                 error_code="INVALID_TOKEN",
             )
-        user_id, email = self.TOKEN_MAP[token]
-        return AuthenticatedIdentity(user_id=user_id, email=email, access_token=token)
+        user_id, email, display_name, avatar_url = self.TOKEN_MAP[token]
+        return AuthenticatedIdentity(
+            user_id=user_id,
+            email=email,
+            access_token=token,
+            display_name=display_name,
+            avatar_url=avatar_url,
+        )
 
 
 @pytest.fixture

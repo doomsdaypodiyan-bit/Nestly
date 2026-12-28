@@ -71,7 +71,12 @@ import {
   parseAuthModeFromSearch,
   parseEntityFromPath,
 } from './lib/entityPortals'
-import { supabase } from './lib/supabase'
+import {
+  consumePendingOAuthEntity,
+  extractOAuthCallbackInfo,
+  formatOAuthErrorMessage,
+  supabase,
+} from './lib/supabase'
 import type {
   ApartmentRecord,
   AuditLogEntry,
@@ -186,6 +191,9 @@ export function App() {
   )
   const [slideDirection, setSlideDirection] = useState<'forward' | 'backward'>('forward')
   const [authMismatchError, setAuthMismatchError] = useState<AuthExternalError | null>(null)
+  const [oauthInProgress, setOauthInProgress] = useState(() =>
+    extractOAuthCallbackInfo(window.location.href).isCallbackPath,
+  )
   const loginEntityRef = useRef<UserRole | null>(loginEntity)
   loginEntityRef.current = loginEntity
 
@@ -221,11 +229,88 @@ export function App() {
       setAuthReady(true)
       return
     }
-    supabase.auth.getSession().then(({ data }) => {
-      setAccessToken(data.session?.access_token ?? null)
+    const client = supabase
+    let active = true
+    const callbackInfo = extractOAuthCallbackInfo(window.location.href)
+
+    void client.auth.getSession().then(({ data, error }) => {
+      if (!active) return
+
+      if (callbackInfo.error || callbackInfo.errorDescription || callbackInfo.errorCode) {
+        const targetRole =
+          consumePendingOAuthEntity() ??
+          parseEntityFromPath(window.location.pathname) ??
+          'resident'
+        const targetPath = ENTITY_PORTALS[targetRole].path
+        window.history.replaceState(null, '', targetPath)
+        loginEntityRef.current = targetRole
+        setLoginEntity(targetRole)
+        setLoginMode('signin')
+        setAuthMismatchError({
+          message: formatOAuthErrorMessage(callbackInfo),
+        })
+        setAccessToken(data.session?.access_token ?? null)
+        setOauthInProgress(false)
+        setAuthReady(true)
+        return
+      }
+
+      if (error) {
+        const targetRole =
+          consumePendingOAuthEntity() ??
+          parseEntityFromPath(window.location.pathname) ??
+          'resident'
+        if (callbackInfo.isCallbackPath) {
+          window.history.replaceState(null, '', ENTITY_PORTALS[targetRole].path)
+        }
+        loginEntityRef.current = targetRole
+        setLoginEntity(targetRole)
+        setAuthMismatchError({
+          message: error.message || 'Unable to verify Google authentication session.',
+        })
+        setAccessToken(null)
+        setOauthInProgress(false)
+        setAuthReady(true)
+        return
+      }
+
+      if (data.session?.access_token) {
+        const pendingRole = consumePendingOAuthEntity()
+        if (pendingRole) {
+          loginEntityRef.current = pendingRole
+          setLoginEntity(pendingRole)
+        }
+        if (callbackInfo.isCallbackPath) {
+          window.history.replaceState(null, '', '/')
+        }
+        setAccessToken(data.session.access_token)
+        setOauthInProgress(false)
+        setAuthReady(true)
+        return
+      }
+
+      if (callbackInfo.isCallbackPath || callbackInfo.code) {
+        const targetRole =
+          consumePendingOAuthEntity() ??
+          parseEntityFromPath(window.location.pathname) ??
+          'resident'
+        window.history.replaceState(null, '', ENTITY_PORTALS[targetRole].path)
+        loginEntityRef.current = targetRole
+        setLoginEntity(targetRole)
+        setLoginMode('signin')
+        if (callbackInfo.code) {
+          setAuthMismatchError({
+            message: 'Google sign-in session could not be completed. Please try again.',
+          })
+        }
+      }
+
+      setAccessToken(null)
+      setOauthInProgress(false)
       setAuthReady(true)
     })
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+
+    const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
       setAccessToken(session?.access_token ?? null)
       if (!session) {
         setUser(null)
@@ -250,6 +335,7 @@ export function App() {
       }
     })
     return () => {
+      active = false
       listener.subscription.unsubscribe()
     }
   }, [])
@@ -363,6 +449,10 @@ export function App() {
         const profile = await fetchCurrentUser(token)
         if (expectedEntity && profile.role !== expectedEntity) {
           setUser(null)
+          const portalPath = ENTITY_PORTALS[expectedEntity].path
+          if (window.location.pathname !== portalPath) {
+            window.history.replaceState(null, '', portalPath)
+          }
           setAuthMismatchError({
             message: `This account has the "${profile.role}" role and cannot sign in through the ${ENTITY_PORTALS[expectedEntity].portalTitle}.`,
             actualRole: profile.role,
@@ -460,7 +550,9 @@ export function App() {
     return (
       <div className="min-h-screen bg-slate-50">
         <Navbar user={null} onSignOut={handleSignOut} signingOut={signingOut} />
-        <div className="py-20 text-center text-sm text-slate-500">Checking session...</div>
+        <div className="py-20 text-center text-sm text-slate-500">
+          {oauthInProgress ? 'Completing Google sign-in...' : 'Checking session...'}
+        </div>
       </div>
     )
   }

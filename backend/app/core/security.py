@@ -27,6 +27,25 @@ class AuthenticatedIdentity:
     user_id: str
     email: str | None
     access_token: str
+    display_name: str | None = None
+    avatar_url: str | None = None
+
+
+def _extract_profile_metadata(user: object) -> tuple[str | None, str | None]:
+    """Extract safe display metadata from Supabase Auth user_metadata (never role)."""
+    meta = getattr(user, "user_metadata", None)
+    if not isinstance(meta, dict):
+        return None, None
+    raw_name = (
+        meta.get("display_name")
+        or meta.get("full_name")
+        or meta.get("name")
+        or ""
+    )
+    raw_avatar = meta.get("avatar_url") or meta.get("picture") or ""
+    display_name = str(raw_name).strip()[:100] or None
+    avatar_url = str(raw_avatar).strip() or None
+    return display_name, avatar_url
 
 
 class TokenVerifier:
@@ -62,8 +81,11 @@ class TokenVerifier:
                 error_code="INVALID_TOKEN",
             )
 
+        display_name, avatar_url = _extract_profile_metadata(user)
         return AuthenticatedIdentity(
             user_id=str(user.id),
             email=getattr(user, "email", None),
             access_token=token,
+            display_name=display_name,
+            avatar_url=avatar_url,
         )
