@@ -49,6 +49,14 @@ export function savePendingOAuthEntity(role: UserRole): void {
   }
 }
 
+export function clearPendingOAuthEntity(): void {
+  try {
+    window.sessionStorage.removeItem(OAUTH_ENTITY_STORAGE_KEY)
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
 export function consumePendingOAuthEntity(): UserRole | null {
   try {
     const raw = window.sessionStorage.getItem(OAUTH_ENTITY_STORAGE_KEY)

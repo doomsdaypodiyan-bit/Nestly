@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, Check, Home, Shield, ShieldCheck, Sparkles, Wrench } from 'lucide-react'
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  Home,
+  Shield,
+  ShieldCheck,
+  Sparkles,
+  Wrench,
+} from 'lucide-react'
 import { ENTITY_ORDER, ENTITY_PORTALS } from '../lib/entityPortals'
 import type { UserRole } from '../types/nestly'
+import { GoogleAuthButton } from './GoogleAuthButton'
 
 interface EntityLoginHubProps {
+  externalError?: string | null
+  onClearExternalError?: () => void
   onSelectEntity: (role: UserRole, mode?: 'signin' | 'signup') => void
 }
 
@@ -57,8 +69,13 @@ const DARK_SELECTED_PILL: Record<UserRole, string> = {
   technician: 'border-sky-400/40 bg-sky-500/20 text-sky-200',
 }
 
-export function EntityLoginHub({ onSelectEntity }: EntityLoginHubProps) {
+export function EntityLoginHub({
+  externalError = null,
+  onClearExternalError,
+  onSelectEntity,
+}: EntityLoginHubProps) {
   const [selectingRole, setSelectingRole] = useState<UserRole | null>(null)
+  const [googleError, setGoogleError] = useState<string | null>(null)
   const timerRef = useRef<number | null>(null)
 
   useEffect(() => {
@@ -71,6 +88,8 @@ export function EntityLoginHub({ onSelectEntity }: EntityLoginHubProps) {
 
   function handleRoleClick(role: UserRole) {
     if (selectingRole) return
+    setGoogleError(null)
+    onClearExternalError?.()
     setSelectingRole(role)
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -125,11 +144,10 @@ export function EntityLoginHub({ onSelectEntity }: EntityLoginHubProps) {
                   type="button"
                   onClick={() => handleRoleClick(role)}
                   aria-pressed={isSelected}
-                  className={`group flex items-center justify-between gap-4 rounded-2xl border p-5 text-left transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                    isSelected
-                      ? DARK_CARD_SELECTED[role]
-                      : `border-zinc-800 bg-zinc-900/75 hover:-translate-y-0.5 ${DARK_CARD_HOVER[role]}`
-                  }`}
+                  className={`group flex items-center justify-between gap-4 rounded-2xl border p-5 text-left transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 ${isSelected
+                    ? DARK_CARD_SELECTED[role]
+                    : `border-zinc-800 bg-zinc-900/75 hover:-translate-y-0.5 ${DARK_CARD_HOVER[role]}`
+                    }`}
                 >
                   <div className="flex items-center gap-4">
                     <div
@@ -159,11 +177,10 @@ export function EntityLoginHub({ onSelectEntity }: EntityLoginHubProps) {
                   </div>
 
                   <ArrowRight
-                    className={`h-4 w-4 shrink-0 transition-transform ${
-                      isSelected
-                        ? `${portal.accentLightTextClass} translate-x-0.5`
-                        : 'text-zinc-500 group-hover:translate-x-0.5 group-hover:text-white'
-                    }`}
+                    className={`h-4 w-4 shrink-0 transition-transform ${isSelected
+                      ? `${portal.accentLightTextClass} translate-x-0.5`
+                      : 'text-zinc-500 group-hover:translate-x-0.5 group-hover:text-white'
+                      }`}
                   />
                 </button>
               )
@@ -190,6 +207,41 @@ export function EntityLoginHub({ onSelectEntity }: EntityLoginHubProps) {
                 Server-verified role isolation powered by Supabase Auth &amp; FastAPI
               </p>
             )}
+          </div>
+
+          <div className="mx-auto mt-6 max-w-sm">
+            <div className="mb-4 flex items-center gap-3">
+              <div className="h-px flex-1 bg-zinc-800" />
+              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                or quick sign in
+              </span>
+              <div className="h-px flex-1 bg-zinc-800" />
+            </div>
+
+            {(googleError ?? externalError) && (
+              <div
+                role="alert"
+                className="mb-3 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-950/60 p-3 text-xs text-rose-200"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                <span>{googleError ?? externalError}</span>
+              </div>
+            )}
+
+            <GoogleAuthButton
+              variant="dark"
+              label="Continue with Google"
+              pendingRole={null}
+              disabled={Boolean(selectingRole)}
+              onBeforeStart={() => {
+                setGoogleError(null)
+                onClearExternalError?.()
+              }}
+              onError={(message) => setGoogleError(message)}
+            />
+            <p className="mt-2 text-center text-[11px] text-zinc-500">
+              New Google accounts sign in as Resident. Existing staff accounts keep their assigned role.
+            </p>
           </div>
         </div>
       </div>

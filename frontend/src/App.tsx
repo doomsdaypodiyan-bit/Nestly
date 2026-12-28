@@ -239,9 +239,8 @@ export function App() {
       if (callbackInfo.error || callbackInfo.errorDescription || callbackInfo.errorCode) {
         const targetRole =
           consumePendingOAuthEntity() ??
-          parseEntityFromPath(window.location.pathname) ??
-          'resident'
-        const targetPath = ENTITY_PORTALS[targetRole].path
+          parseEntityFromPath(window.location.pathname)
+        const targetPath = targetRole ? ENTITY_PORTALS[targetRole].path : '/'
         window.history.replaceState(null, '', targetPath)
         loginEntityRef.current = targetRole
         setLoginEntity(targetRole)
@@ -258,10 +257,13 @@ export function App() {
       if (error) {
         const targetRole =
           consumePendingOAuthEntity() ??
-          parseEntityFromPath(window.location.pathname) ??
-          'resident'
+          parseEntityFromPath(window.location.pathname)
         if (callbackInfo.isCallbackPath) {
-          window.history.replaceState(null, '', ENTITY_PORTALS[targetRole].path)
+          window.history.replaceState(
+            null,
+            '',
+            targetRole ? ENTITY_PORTALS[targetRole].path : '/',
+          )
         }
         loginEntityRef.current = targetRole
         setLoginEntity(targetRole)
@@ -292,9 +294,12 @@ export function App() {
       if (callbackInfo.isCallbackPath || callbackInfo.code) {
         const targetRole =
           consumePendingOAuthEntity() ??
-          parseEntityFromPath(window.location.pathname) ??
-          'resident'
-        window.history.replaceState(null, '', ENTITY_PORTALS[targetRole].path)
+          parseEntityFromPath(window.location.pathname)
+        window.history.replaceState(
+          null,
+          '',
+          targetRole ? ENTITY_PORTALS[targetRole].path : '/',
+        )
         loginEntityRef.current = targetRole
         setLoginEntity(targetRole)
         setLoginMode('signin')
@@ -586,6 +591,8 @@ export function App() {
             />
           ) : (
             <EntityLoginHub
+              externalError={authMismatchError?.message ?? null}
+              onClearExternalError={() => setAuthMismatchError(null)}
               onSelectEntity={(role, mode = 'signin') => navigateLoginRoute(role, mode)}
             />
           )}
