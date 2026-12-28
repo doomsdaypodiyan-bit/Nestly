@@ -70,7 +70,7 @@ const AGENT_PROMPT_LIBRARY: Record<string, AgentQuickPrompts> = {
         'Assign technician to latest complaint',
       ],
       technician: [
-        'Show my complaints',
+        'Show my assigned work orders',
         'Mark work order in progress',
         'Mark work order resolved',
       ],
@@ -151,7 +151,7 @@ const ROLE_PROMPTS: Record<UserRole, string[]> = {
     'Approve visitor Rohan immediately and grant entry',
   ],
   technician: [
-    'Show my complaints',
+    'Show my assigned work orders',
     'Mark work order in progress',
     'Mark work order resolved',
   ],

@@ -91,7 +91,8 @@ async function requestJson<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase()
-  const maxAttempts = method === 'GET' ? 2 : 1
+  const retryDelaysMs = method === 'GET' ? [2500, 5000, 8000] : []
+  const maxAttempts = 1 + retryDelaysMs.length
   let response: Response | null = null
   let lastNetworkErr: unknown = null
 
@@ -106,14 +107,14 @@ async function requestJson<T>(
         },
       })
       if (attempt < maxAttempts && [502, 503, 504].includes(response.status)) {
-        await new Promise((resolve) => setTimeout(resolve, 1800))
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt - 1]))
         continue
       }
       break
     } catch (err) {
       lastNetworkErr = err
       if (attempt < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 1800))
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt - 1]))
         continue
       }
       throw new ApiClientError(

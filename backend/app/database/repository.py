@@ -5,6 +5,7 @@ from typing import Any, Protocol
 from uuid import uuid4
 from fastapi import status
 
+from app.agents.defaults import DEFAULT_AI_AGENTS, DEFAULT_WORKFLOW_DEFINITIONS
 from app.core.config import Settings
 from app.core.security import ApiError
 from app.database.mappers import (
@@ -3127,7 +3128,25 @@ class SupabaseRepository:
             .order("display_name")
             .execute()
         )
-        return [map_ai_agent(r) for r in (res.data or [])]
+        rows = res.data or []
+        if not rows:
+            try:
+                admin_client = self._client(None)
+                for ag in DEFAULT_AI_AGENTS:
+                    admin_client.table("ai_agents").upsert(
+                        ag, on_conflict="agent_key"
+                    ).execute()
+                res = (
+                    self._client(access_token)
+                    .table("ai_agents")
+                    .select("*")
+                    .order("display_name")
+                    .execute()
+                )
+                rows = res.data or []
+            except Exception:
+                pass
+        return [map_ai_agent(r) for r in rows]
 
     def get_ai_agent(
         self, agent_key: str, access_token: str | None = None
@@ -3217,7 +3236,25 @@ class SupabaseRepository:
             .order("name")
             .execute()
         )
-        return [map_workflow_definition(r) for r in (res.data or [])]
+        rows = res.data or []
+        if not rows:
+            try:
+                admin_client = self._client(None)
+                for wf in DEFAULT_WORKFLOW_DEFINITIONS:
+                    admin_client.table("workflow_definitions").upsert(
+                        wf, on_conflict="workflow_key"
+                    ).execute()
+                res = (
+                    self._client(access_token)
+                    .table("workflow_definitions")
+                    .select("*")
+                    .order("name")
+                    .execute()
+                )
+                rows = res.data or []
+            except Exception:
+                pass
+        return [map_workflow_definition(r) for r in rows]
 
     def get_workflow_execution_by_idempotency(
         self, idempotency_key: str, access_token: str | None = None

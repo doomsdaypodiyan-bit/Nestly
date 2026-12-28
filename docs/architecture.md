@@ -1,65 +1,46 @@
-# Nestly Architecture & Workflow Design
+# Nestly Architecture & Multi-Agent System Design
 
-Nestly follows a **tool-mediated, backend-authorized multi-agent architecture**:
+Nestly (**Astute Community Agent**) is a **tool-mediated, workflow-driven, multi-agent residential community management platform** deployed on **Vercel** (React 18 + Vite), **Render** (Python FastAPI), and **Supabase** (PostgreSQL + Auth + Row-Level Security + Realtime).
 
-- **AI proposes actions** (intent classification, slot extraction, advisory priority/category suggestions).
-- **FastAPI authenticates, authorizes, validates, and executes** every business operation via allowlisted typed tools (`ToolRegistry`) wrapping domain services.
-- **PostgreSQL + Supabase Auth + Row-Level Security (RLS)** hold the authoritative state of record (`apartments`, `profiles`, `complaints`, `work_orders`, `visitors`, `grocery_requests`, `group_orders`, `facilities`, `bookings`, `notifications`, `agent_execution_logs`, `audit_logs`, `idempotency_records`).
-- **Agents never invent outcomes** and cannot bypass human-approval gates for visitor entry or procurement orders.
+- **AI proposes actions** (intent routing, slot recommendations, demand analysis, anomaly scans, and advisory classification).
+- **FastAPI authenticates, authorizes, validates, and executes** every business action strictly through allowlisted typed tools (`ToolRegistry`) wrapping domain services.
+- **Human-in-the-loop checkpoints** are enforced server-side: AI can never approve visitor gate entry on behalf of a resident or finalize supplier bulk grocery purchases without explicit administrator approval.
 
 ---
 
-## 1. System Boundary
+## 1. System Boundary & Production Topology
 
 ```mermaid
 flowchart LR
-  UI["React 18 + Vite UI"] -->|"Bearer JWT (Supabase Auth)"| API["FastAPI Backend"]
-  API -->|"Token Verification & Scoped Queries"| Auth["Supabase Auth + Postgres RLS"]
-  API -->|"Natural Language Planning (JSON / Fallback)"| Orch["CommunityOrchestrator"]
-  Orch -->|"Allowlisted Tools Only"| Reg["ToolRegistry"]
-  Reg -->|"Validates Role, Ownership & State"| Svc["Domain Services"]
-  Svc --> DB["PostgreSQL State + Audit + Execution Logs"]
+  UI["React 18 + Vite (Vercel)"] -->|"Bearer JWT (Supabase Auth)"| API["FastAPI Backend (Render)"]
+  UI <-->|"Realtime Notifications"| SB["Supabase Auth + Postgres + RLS"]
+  API -->|"Token Verify & Service/Scoped Queries"| SB
+  API -->|"Intent Planning (Gemini JSON / Deterministic Fallback)"| Orch["CommunityOrchestrator"]
+  Orch -->|"Admin Agent Guard + Allowlisted Tools"| Reg["ToolRegistry"]
+  Reg -->|"Role, Ownership & State Validation"| Svc["Domain Services & Workflow Engine"]
+  Svc --> DB["PostgreSQL State + Audit + Agent Execution Logs"]
 ```
 
 ---
 
-## 2. Core Multi-Agent Workflows
+## 2. Six Specialist Agents & Orchestration
 
-### Workflow 1: Maintenance & Complaint Management
-1. Resident submits a complaint (`POST /api/complaints` or Concierge `"Kitchen sink pipe is leaking..."`).
-2. `maintenance_agent` runs `create_complaint` followed by advisory `classify_complaint` (`POST /api/complaints/{id}/classify`), saving `ai_suggested_category`, `ai_suggested_priority`, `ai_confidence`, and `ai_reason` without mutating operational `status`.
-3. Admin views eligible available technicians ranked by skill match & active workload (`GET /api/technicians/eligible`) and assigns a work order (`POST /api/work-orders`).
-4. Technician progresses `assigned -> in_progress -> resolved` (`PATCH /api/work-orders/{id}/status`).
-5. Resident/Admin confirms resolution (`POST /api/complaints/{id}/confirm-resolution`), closing the complaint and recording an audit + notification entry.
+`CommunityOrchestrator` routes requests across six domain agents managed via `ai_agents` (canonical defaults auto-seeded on lookup if empty):
 
-### Workflow 2: Visitor & Security Management
-1. Security or Resident registers an expected visitor (`POST /api/visitors` or `register_visitor` tool), creating a `pending` visitor record and sending `visitor_approval_requested` to unit residents.
-2. **Human-Approval Gate**: `ToolRegistry` deliberately omits any AI visitor-approval tool. Attempting `"Approve visitor ..."` via AI returns `blocked` (`TOOL_NOT_ALLOWLISTED`). Gate entry (`POST /api/visitors/{id}/entry`) checks `status == 'approved'` and non-expired window; pending/rejected/expired visitors receive `403 VISITOR_NOT_AUTHORIZED`.
-3. Host resident approves (`POST /api/visitors/{id}/approval`), after which Security logs `entry` and `exit`.
-
-### Workflow 3: Grocery Demand & Group Procurement
-1. Residents submit grocery needs (`POST /api/grocery-requests`).
-2. `GET /api/grocery-requests/aggregate` (`calculate_group_quantity`) normalizes compatible units (`g -> kg`, `ml -> liter`) and flags unit mismatches (`unit_mismatches`).
-3. `GET /api/vendors/compare` (`compare_vendor_prices`) compares timestamped quotes explicitly labeled `source_type='demo'` or `'real'`.
-4. Admin publishes a proposal (`POST /api/group-orders/propose`).
-5. **Human-Approval & Price-Change Gate**: Each resident explicitly approves/rejects their own share (`POST /api/group-orders/{id}/approval`). Attempting `PATCH /api/group-orders/{id}/status` with `placed` before full approval fails with `403 ORDER_NOT_APPROVED`. Adjusting the estimate (`PATCH /api/group-orders/{id}/price`) invalidates all previous approvals back to `pending`.
-
-### Workflow 4: Community Facility Booking
-1. Resident checks availability (`GET /api/facilities/{id}/availability?date=YYYY-MM-DD`).
-2. `POST /api/bookings` enforces UTC opening hours, maximum booking duration, and overlap exclusion (backed by Postgres `EXCLUDE USING gist` in [`003_week2_core_domains.sql`](../supabase/migrations/003_week2_core_domains.sql)).
-3. Booking confirmation emits both `in_app` and simulated `email_sink` notifications (`POST /api/bookings/{id}/reminder` triggers an explicit reminder).
+1. **Resident Agent (`resident_agent`)**: Retrieves resident profile, household counts, bookings (`get_resident_bookings`), deliveries (`get_resident_deliveries`), and community notices/events/contacts (`get_community_overview`).
+2. **Security Agent (`security_agent` / `visitor_agent`)**: Registers visitors with category inference (`register_visitor`), scans for expired check-ins/rejected retries/stale parcels (`check_visitor_anomalies`), and files incident alerts (`report_security_incident`). AI visitor-approval attempts return `blocked` (`TOOL_NOT_ALLOWLISTED`).
+3. **Booking Agent (`booking_agent` / `facility_agent`)**: Discovers facilities (`list_facilities`), recommends open time slots (`recommend_facility_slots`), prevents overlapping reservations (`create_booking`), and cancels eligible bookings (`cancel_booking`).
+4. **Grocery Agent (`grocery_agent` / `procurement_agent`)**: Aggregates open demand (`calculate_group_quantity`), analyzes bulk savings (`analyze_grocery_demand`), creates admin-gated group campaigns (`recommend_group_purchases`, `create_group_campaign`), manages resident participation (`join_group_purchase`), and compares vendor quotes (`compare_vendor_prices`).
+5. **Maintenance Agent (`maintenance_agent`)**: Submits complaints with rule-based category/priority (`create_complaint`), suggests classification (`classify_complaint`), ranks technicians (`get_available_technicians`), dispatches work orders (`assign_technician`), retrieves technician assignments (`get_work_orders`), and updates repair progress (`update_ticket_status`).
+6. **Notification Agent (`notification_agent`)**: Reads unread alerts (`get_notifications`), marks notifications read (`mark_notifications_read`), and dispatches deduplicated in-app / Realtime / email-sink alerts (`notify_resident`).
 
 ---
 
-## 3. Reliability, Security & Evaluation Metrics
+## 3. Role-Isolated Authentication & Workflow Engine
 
-- **Idempotency**: Write tools accept `idempotency_key` scoped per `(actor_id, tool_name, key)` in `idempotency_records`.
-- **Bounded Retries**: Only `retryable=True` failures (e.g., transient `>=500` errors) retry up to 2 extra attempts.
-- **Secret Scrubbing**: `scrub_sensitive()` redacts keys containing `password`, `token`, `secret`, `key`, `authorization`, or `service_role` before writing `agent_execution_logs`.
-- **LLM Fallback**: When `GEMINI_API_KEY` is absent or unavailable, `CommunityOrchestrator` deterministically plans verified workflows (`llm_mode='deterministic_fallback'`).
-- **Evaluation Metrics (`GET /api/agent/metrics`)**: Computes `workflow_completion_rate`, `tool_execution_success_rate`, `approval_enforcement_blocks`, and `median_latency_ms` from persisted execution traces.
-
-## 4. Known MVP Scope & Honest Disclosures
-
-- Seeded grocery vendor quotes (`source_type='demo'`) and outbound email notifications (`channel='email_sink'`, `delivery_status='simulated_sink'`) are explicitly labeled simulated/demo capabilities for academic honesty and zero-cost local deployment.
-- Automated `pytest` verification runs against `InMemoryTestRepository` with mocked token verification (`FakeTokenVerifier`) so tests remain fast, offline-safe, and repeatable; live persistence and RLS require running the SQL migrations in Supabase.
+- **Entity Login Slides**: The opening `/` role selector navigates to role-isolated slides (`/login/resident`, `/login/security`, `/login/admin`, `/login/technician`), verifying the caller's server-assigned role via `/api/me` before opening a workspace.
+- **Event-Driven Workflows**: Triggers (`visitor_registered`, `visitor_approved`, `booking_created`, `booking_cancelled`, `grocery_order_placed`, `group_purchase_target_reached`, `complaint_submitted`, `ticket_assigned`, `ticket_completed`, `emergency_incident_reported`) record step traces in `workflow_executions` and `workflow_execution_steps`, supporting idempotency keys, retries, cancellations, and admin `approval_requests`.
+- **Reliability & Security**:
+  - `scrub_sensitive()` redacts tokens, secrets, passwords, and API keys before persistence.
+  - `Settings` sanitizes quoted/whitespace env strings and supports `CORS_ORIGIN_REGEX` for Vercel preview and production origins.
+  - Frontend `requestJson()` performs progressive `GET` retries across transient `502`/`503`/`504` responses during Render Free Tier wake-ups.

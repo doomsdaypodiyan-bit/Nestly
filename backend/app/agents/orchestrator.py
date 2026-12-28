@@ -617,9 +617,13 @@ class CommunityOrchestrator:
             state.intent = "find_eligible_technicians"
             state.plan = [{"tool": "get_available_technicians", "args": {}}]
             return
-        if any(w in text for w in ("show", "list", "view", "check", "my complaints", "status")) and not any(
+        if any(w in text for w in ("show", "list", "view", "check", "my complaints", "work order", "assigned", "status")) and not any(
             w in text for w in ("submit", "report", "leak", "broken", "flicker", "clog", "repair", "not working")
         ):
+            if actor.role == UserRole.TECHNICIAN or "work order" in text or "assigned" in text:
+                state.intent = "list_work_orders"
+                state.plan = [{"tool": "get_work_orders", "args": {}}]
+                return
             state.intent = "list_complaints"
             state.plan = [{"tool": "get_complaint", "args": {}}]
             return
@@ -630,6 +634,11 @@ class CommunityOrchestrator:
             state.plan = [
                 {"tool": "create_complaint", "args": {"category": cat, "description": desc, "priority": priority}},
             ]
+            return
+
+        if actor.role == UserRole.TECHNICIAN:
+            state.intent = "list_work_orders"
+            state.plan = [{"tool": "get_work_orders", "args": {}}]
             return
 
         state.intent = "list_complaints"

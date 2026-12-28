@@ -265,7 +265,16 @@ def test_enhanced_six_agent_workflows_across_all_roles(
     assert adm_assign.json()["final_status"] == "completed"
     assert len(test_repo.work_orders) == 1
 
-    # Technician progresses and resolves work order via Maintenance Agent
+    # Technician retrieves assigned work orders and progresses/resolves via Maintenance Agent
+    tech_list = client.post(
+        "/api/agent/execute",
+        headers={"Authorization": "Bearer token-technician"},
+        json={"request": "Show my assigned work orders"},
+    )
+    assert tech_list.status_code == 200
+    assert tech_list.json()["final_status"] == "completed"
+    assert tech_list.json()["tool_traces"][0]["tool"] == "get_work_orders"
+
     tech_prog = client.post(
         "/api/agent/execute",
         headers={"Authorization": "Bearer token-technician"},

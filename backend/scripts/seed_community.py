@@ -544,107 +544,14 @@ def main() -> int:
 
     # 9. Seed 6 AI Specialist Agents & 10 Event-Driven Workflow Definitions
     try:
-        agents_seed = [
-            {
-                "agent_key": "resident_agent",
-                "display_name": "Resident Agent",
-                "domain": "resident",
-                "description": "Understands resident natural-language queries, retrieves profile/bookings/orders, and triggers permitted workflows.",
-                "responsibilities": [
-                    "Understand natural-language resident requests",
-                    "Retrieve authorized resident profile, bookings, and grocery orders",
-                    "Explain community services and trigger permitted workflows",
-                ],
-                "enabled": True,
-            },
-            {
-                "agent_key": "security_agent",
-                "display_name": "Security Agent",
-                "domain": "visitor",
-                "description": "Processes visitor registration, routes approval requests, tracks gate events, flags anomalies, and logs incident alerts.",
-                "responsibilities": [
-                    "Process visitor registration & identify host apartment",
-                    "Create visitor approval requests (never auto-approves entry)",
-                    "Detect unusual visitor activity & report security incidents",
-                ],
-                "enabled": True,
-            },
-            {
-                "agent_key": "booking_agent",
-                "display_name": "Booking Agent",
-                "domain": "facility",
-                "description": "Handles natural-language facility discovery, real-time availability checks, slot recommendations, bookings, and cancellations.",
-                "responsibilities": [
-                    "Retrieve active community facilities & check live availability",
-                    "Recommend open time slots & create confirmed bookings",
-                    "Handle cancellations & booking reminder workflows",
-                ],
-                "enabled": True,
-            },
-            {
-                "agent_key": "grocery_agent",
-                "display_name": "Grocery Agent",
-                "domain": "procurement",
-                "description": "Analyzes resident demand, aggregates bulk quantities with deterministic backend pricing, and requests admin approval for supplier orders.",
-                "responsibilities": [
-                    "Analyze grocery demand & recommend bulk purchase campaigns",
-                    "Aggregate quantities & calculate deterministic costs",
-                    "Request admin approval for bulk supplier purchases",
-                ],
-                "enabled": True,
-            },
-            {
-                "agent_key": "maintenance_agent",
-                "display_name": "Maintenance Agent",
-                "domain": "maintenance",
-                "description": "Classifies maintenance complaints, assigns priority rules, recommends technicians, tracks work orders, and notifies residents.",
-                "responsibilities": [
-                    "Classify complaint categories & rule-based priority",
-                    "Recommend eligible technicians & manage assignments",
-                    "Monitor progress & notify residents upon completion",
-                ],
-                "enabled": True,
-            },
-            {
-                "agent_key": "notification_agent",
-                "display_name": "Notification Agent",
-                "domain": "notification",
-                "description": "Routes workflow events to authorized recipients across in-app, Supabase Realtime, email, and push channels with deduplication.",
-                "responsibilities": [
-                    "Resolve role-scoped recipients & notification preferences",
-                    "Deliver in-app, Realtime, email & push notifications",
-                    "Prevent duplicate alerts via dedupe keys",
-                ],
-                "enabled": True,
-            },
-        ]
-        for ag in agents_seed:
-            client.table("ai_agents").upsert(ag, on_conflict="agent_key").execute()
+        sys.path.insert(0, str(BACKEND_DIR))
+        from app.agents.defaults import DEFAULT_AI_AGENTS, DEFAULT_WORKFLOW_DEFINITIONS
 
-        workflows_seed = [
-            ("visitor_registered_wf", "Visitor Registration & Host Approval", "visitor_registered", "security_agent", ["verify_host_apartment", "check_visitor_anomalies", "notify_host_resident"]),
-            ("visitor_approved_wf", "Visitor Approval Gate Notification", "visitor_approved", "security_agent", ["log_approval", "notify_security_gate"]),
-            ("booking_created_wf", "Booking Confirmation & Reminder", "booking_created", "booking_agent", ["send_booking_confirmation", "schedule_reminder"]),
-            ("booking_cancelled_wf", "Booking Cancellation Cleanup", "booking_cancelled", "booking_agent", ["release_slot", "notify_resident_cancellation"]),
-            ("grocery_order_placed_wf", "Grocery Order Fulfillment & Demand Scan", "grocery_order_placed", "grocery_agent", ["confirm_order_notification", "analyze_grocery_demand"]),
-            ("group_purchase_target_reached_wf", "Group Buy Bulk Approval Checkpoint", "group_purchase_target_reached", "grocery_agent", ["create_admin_approval_request", "notify_target_reached"]),
-            ("complaint_submitted_wf", "Complaint Triage & Technician Suggestion", "complaint_submitted", "maintenance_agent", ["classify_complaint", "recommend_technicians", "notify_resident"]),
-            ("ticket_assigned_wf", "Technician Dispatch Notification", "ticket_assigned", "maintenance_agent", ["notify_technician", "notify_resident"]),
-            ("ticket_completed_wf", "Maintenance Completion Confirmation", "ticket_completed", "maintenance_agent", ["notify_resident_confirmation"]),
-            ("emergency_incident_reported_wf", "Emergency Incident Escalation", "emergency_incident_reported", "security_agent", ["create_emergency_escalation", "notify_admins_urgent"]),
-        ]
-        for wkey, wname, trig, akey, steps in workflows_seed:
+        for ag in DEFAULT_AI_AGENTS:
+            client.table("ai_agents").upsert(ag, on_conflict="agent_key").execute()
+        for wf in DEFAULT_WORKFLOW_DEFINITIONS:
             client.table("workflow_definitions").upsert(
-                {
-                    "workflow_key": wkey,
-                    "name": wname,
-                    "trigger_event": trig,
-                    "agent_key": akey,
-                    "enabled": True,
-                    "steps_config": steps,
-                    "max_retries": 2,
-                },
-                on_conflict="workflow_key",
+                wf, on_conflict="workflow_key"
             ).execute()
     except Exception as exc:
         print(f"Note: AI agent/workflow tables skipped or pending setup.sql ({exc}).")

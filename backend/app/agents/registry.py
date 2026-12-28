@@ -226,6 +226,15 @@ class ToolRegistry:
         )
         self.register(
             ToolDefinition(
+                name="get_work_orders",
+                domain="maintenance",
+                is_write=False,
+                description="Fetch maintenance work orders assigned to the technician or all work orders for admin.",
+                handler=self._get_work_orders,
+            )
+        )
+        self.register(
+            ToolDefinition(
                 name="create_complaint",
                 domain="maintenance",
                 is_write=True,
@@ -494,6 +503,19 @@ class ToolRegistry:
             success=True,
             data={"total": res.total, "items": [c.model_dump(mode="json") for c in res.items]},
             message=f"Retrieved {res.total} complaint(s).",
+        )
+
+    def _get_work_orders(self, args, actor, settings, repo, access_token) -> ToolResult:
+        res = maintenance_service.list_work_orders(actor, repo, limit=15, offset=0, access_token=access_token)
+        active_count = sum(1 for wo in res.items if wo.status.value in {"assigned", "in_progress"})
+        return ToolResult(
+            success=True,
+            data={
+                "total": res.total,
+                "active_count": active_count,
+                "items": [wo.model_dump(mode="json") for wo in res.items],
+            },
+            message=f"Retrieved {res.total} work order(s) ({active_count} active).",
         )
 
     def _create_complaint(self, args, actor, settings, repo, access_token) -> ToolResult:
