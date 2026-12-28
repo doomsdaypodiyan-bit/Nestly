@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from app.core.security import _extract_profile_metadata
+from tests.conftest import APT_A101, APT_A103
 
 
 def test_me_requires_authentication(client: TestClient) -> None:
@@ -119,3 +120,90 @@ def test_extract_profile_metadata_reads_google_claims_without_role() -> None:
     display_name, avatar_url = _extract_profile_metadata(fake_user)
     assert display_name == "Google User"
     assert avatar_url == "https://example.com/photo.png"
+
+
+def test_new_google_resident_can_link_unassigned_apartment_and_submit_complaint(
+    client: TestClient,
+) -> None:
+    me_res = client.get(
+        "/api/me",
+        headers={"Authorization": "Bearer token-google-new"},
+    )
+    assert me_res.status_code == 200
+    assert me_res.json()["apartments"] == []
+
+    avail_res = client.get(
+        "/api/apartments/available",
+        headers={"Authorization": "Bearer token-google-new"},
+    )
+    assert avail_res.status_code == 200
+    avail_ids = [item["id"] for item in avail_res.json()]
+    assert avail_ids == [APT_A103]
+
+    # Cannot claim an apartment already occupied by another resident
+    hijack = client.post(
+        "/api/apartments/link",
+        headers={"Authorization": "Bearer token-google-new"},
+        json={"apartment_id": APT_A101, "relationship": "owner"},
+    )
+    assert hijack.status_code == 409
+    assert hijack.json()["error_code"] == "APARTMENT_ALREADY_OCCUPIED"
+
+    # Can claim an unassigned vacant apartment
+    linked = client.post(
+        "/api/apartments/link",
+        headers={"Authorization": "Bearer token-google-new"},
+        json={"apartment_id": APT_A103, "relationship": "tenant"},
+    )
+    assert linked.status_code == 200
+    assert len(linked.json()["apartments"]) == 1
+    assert linked.json()["apartments"][0]["id"] == APT_A103
+    assert linked.json()["apartments"][0]["relationship"] == "tenant"
+
+    # Cannot self-link a second apartment
+    second = client.post(
+        "/api/apartments/link",
+        headers={"Authorization": "Bearer token-google-new"},
+        json={"apartment_id": APT_A103, "relationship": "owner"},
+    )
+    assert second.status_code == 409
+    assert second.json()["error_code"] == "APARTMENT_ALREADY_LINKED"
+
+    # Can now submit a maintenance complaint for the newly linked unit
+    complaint = client.post(
+        "/api/complaints",
+        headers={"Authorization": "Bearer token-google-new"},
+        json={
+            "category": "plumbing",
+            "priority": "medium",
+            "apartment_id": APT_A103,
+            "description": "Bathroom faucet leaks continuously when closed.",
+        },
+    )
+    assert complaint.status_code == 201
+    assert complaint.json()["apartment_id"] == APT_A103
+
+
+def test_admin_can_assign_occupied_apartment_to_another_resident(
+    client: TestClient,
+) -> None:
+    me_res = client.get(
+        "/api/me",
+        headers={"Authorization": "Bearer token-google-new"},
+    )
+    new_user_id = me_res.json()["id"]
+
+    forbidden = client.post(
+        "/api/apartments/assign",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={"resident_id": new_user_id, "apartment_id": APT_A101, "relationship": "family"},
+    )
+    assert forbidden.status_code == 403
+
+    assigned = client.post(
+        "/api/apartments/assign",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"resident_id": new_user_id, "apartment_id": APT_A101, "relationship": "family"},
+    )
+    assert assigned.status_code == 200
+    assert any(apt["id"] == APT_A101 for apt in assigned.json()["apartments"])

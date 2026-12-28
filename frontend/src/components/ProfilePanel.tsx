@@ -19,6 +19,7 @@ import {
 } from '../lib/api'
 import { compressImageFileToDataUrl } from '../lib/imageUtils'
 import type { CurrentUser, FamilyMember, FamilyRelationship } from '../types/nestly'
+import { LinkApartmentCard } from './LinkApartmentCard'
 
 interface ProfilePanelProps {
   accessToken: string
@@ -283,9 +284,25 @@ export function ProfilePanel({
           </p>
 
           {user.apartments.length === 0 ? (
-            <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
-              No apartment unit linked to this profile yet.
-            </div>
+            user.role === 'resident' ? (
+              <div className="mt-4">
+                <LinkApartmentCard
+                  accessToken={accessToken}
+                  onLinked={(updated) => {
+                    onUpdated(updated)
+                    setFeedback({
+                      type: 'ok',
+                      msg: `Linked apartment ${updated.apartments[0]?.block ?? ''}-${updated.apartments[0]?.unit_number ?? ''} to your profile.`,
+                    })
+                  }}
+                  compact
+                />
+              </div>
+            ) : (
+              <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                No apartment unit linked to this profile yet.
+              </div>
+            )
           ) : (
             <div className="mt-4 space-y-3">
               {user.apartments.map((apt) => (

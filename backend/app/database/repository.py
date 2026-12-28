@@ -199,6 +199,20 @@ class DataRepository(Protocol):
         self, resident_id: str | None = None, access_token: str | None = None
     ) -> list[ApartmentRecord]: ...
 
+    def list_available_apartments(
+        self, access_token: str | None = None
+    ) -> list[ApartmentRecord]: ...
+
+    def link_resident_apartment(
+        self,
+        user_id: str,
+        email: str | None,
+        apartment_id: str,
+        relationship: str,
+        require_unassigned: bool = True,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse: ...
+
     def is_active_resident_of(
         self, user_id: str, apartment_id: str, access_token: str | None = None
     ) -> bool: ...
@@ -1194,6 +1208,107 @@ class SupabaseRepository:
             if apt:
                 items.append(map_apartment(apt))
         return items
+
+    def list_available_apartments(
+        self, access_token: str | None = None
+    ) -> list[ApartmentRecord]:
+        client = self._client(access_token)
+        all_apts = self.list_apartments(resident_id=None, access_token=access_token)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        ra_res = (
+            client.table("resident_apartments")
+            .select("apartment_id, active_to")
+            .lte("active_from", now_iso)
+            .execute()
+        )
+        occupied_ids = {
+            str(row["apartment_id"])
+            for row in (ra_res.data or [])
+            if not row.get("active_to") or str(row["active_to"]) > now_iso
+        }
+        return [
+            apt
+            for apt in all_apts
+            if apt.id not in occupied_ids and apt.status != "maintenance"
+        ]
+
+    def link_resident_apartment(
+        self,
+        user_id: str,
+        email: str | None,
+        apartment_id: str,
+        relationship: str,
+        require_unassigned: bool = True,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse:
+        client = self._client(access_token)
+        apt_res = (
+            client.table("apartments")
+            .select("id, status")
+            .eq("id", apartment_id)
+            .limit(1)
+            .execute()
+        )
+        apt_rows = apt_res.data or []
+        if not apt_rows:
+            raise ApiError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected apartment unit was not found.",
+                error_code="APARTMENT_NOT_FOUND",
+            )
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        active_res = (
+            client.table("resident_apartments")
+            .select("id, resident_id, active_to")
+            .eq("apartment_id", apartment_id)
+            .lte("active_from", now_iso)
+            .execute()
+        )
+        active_links = [
+            row
+            for row in (active_res.data or [])
+            if not row.get("active_to") or str(row["active_to"]) > now_iso
+        ]
+
+        if any(str(row["resident_id"]) == user_id for row in active_links):
+            profile = self.get_user_profile(user_id, email, access_token)
+            if profile is None:
+                raise ApiError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="User profile not found.",
+                    error_code="PROFILE_NOT_FOUND",
+                )
+            return profile
+
+        if require_unassigned and active_links:
+            raise ApiError(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This apartment is already assigned to another resident. Ask a community admin to add you to the unit.",
+                error_code="APARTMENT_ALREADY_OCCUPIED",
+            )
+
+        client.table("resident_apartments").insert(
+            {
+                "resident_id": user_id,
+                "apartment_id": apartment_id,
+                "relationship": relationship,
+            }
+        ).execute()
+
+        if apt_rows[0].get("status") == "vacant":
+            client.table("apartments").update({"status": "occupied"}).eq(
+                "id", apartment_id
+            ).execute()
+
+        profile = self.get_user_profile(user_id, email, access_token)
+        if profile is None:
+            raise ApiError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User profile not found.",
+                error_code="PROFILE_NOT_FOUND",
+            )
+        return profile
 
     def is_active_resident_of(
         self,

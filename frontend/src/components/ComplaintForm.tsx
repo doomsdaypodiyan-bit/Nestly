@@ -7,12 +7,15 @@ import type {
   Complaint,
   ComplaintCategory,
   ComplaintPriority,
+  CurrentUser,
 } from '../types/nestly'
+import { LinkApartmentCard } from './LinkApartmentCard'
 
 interface ComplaintFormProps {
   accessToken: string
   apartments: ApartmentSummary[]
   onCreated: (complaint: Complaint) => void
+  onApartmentLinked?: (updated: CurrentUser) => void
 }
 
 const CATEGORIES: { value: ComplaintCategory; label: string }[] = [
@@ -33,7 +36,12 @@ const PRIORITIES: { value: ComplaintPriority; label: string }[] = [
   { value: 'urgent', label: 'Urgent' },
 ]
 
-export function ComplaintForm({ accessToken, apartments, onCreated }: ComplaintFormProps) {
+export function ComplaintForm({
+  accessToken,
+  apartments,
+  onCreated,
+  onApartmentLinked,
+}: ComplaintFormProps) {
   const [category, setCategory] = useState<ComplaintCategory>('plumbing')
   const [priority, setPriority] = useState<ComplaintPriority>('medium')
   const [apartmentId, setApartmentId] = useState<string>(apartments[0]?.id ?? '')
@@ -112,15 +120,17 @@ export function ComplaintForm({ accessToken, apartments, onCreated }: ComplaintF
         Your resident identity and apartment access are verified by FastAPI before persistence.
       </p>
 
-      {apartments.length === 0 && (
-        <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>
-            No active apartment is linked to your account. Ask a community admin or run{' '}
-            <code className="rounded bg-amber-100 px-1">seed_demo.py</code> to link a unit.
-          </span>
-        </div>
-      )}
+      {apartments.length === 0 &&
+        (onApartmentLinked ? (
+          <LinkApartmentCard accessToken={accessToken} onLinked={onApartmentLinked} />
+        ) : (
+          <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              No active apartment is linked to your account. Ask a community admin to link a unit.
+            </span>
+          </div>
+        ))}
 
       {error && (
         <div className="mt-4 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">

@@ -14,6 +14,33 @@ class UserRole(str, Enum):
     TECHNICIAN = "technician"
 
 
+class ApartmentRelationship(str, Enum):
+    """Supported resident-to-apartment relationships."""
+
+    OWNER = "owner"
+    TENANT = "tenant"
+    FAMILY = "family"
+
+
+class ResidentApartmentLinkRequest(BaseModel):
+    """Request for a resident without a unit to link an available apartment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    apartment_id: str = Field(min_length=1)
+    relationship: ApartmentRelationship = ApartmentRelationship.OWNER
+
+
+class AdminApartmentAssignRequest(BaseModel):
+    """Admin request to link a resident profile to any apartment unit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    resident_id: str = Field(min_length=1)
+    apartment_id: str = Field(min_length=1)
+    relationship: ApartmentRelationship = ApartmentRelationship.OWNER
+
+
 class ApartmentSummary(BaseModel):
     """Apartment linked to a resident profile."""
 

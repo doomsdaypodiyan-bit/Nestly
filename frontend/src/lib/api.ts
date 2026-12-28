@@ -166,6 +166,20 @@ export function fetchApartments(accessToken: string): Promise<ApartmentRecord[]>
   return requestJson<ApartmentRecord[]>('/api/apartments', accessToken)
 }
 
+export function fetchAvailableApartments(accessToken: string): Promise<ApartmentRecord[]> {
+  return requestJson<ApartmentRecord[]>('/api/apartments/available', accessToken)
+}
+
+export function linkOwnApartment(
+  accessToken: string,
+  input: { apartment_id: string; relationship: 'owner' | 'tenant' | 'family' },
+): Promise<CurrentUser> {
+  return requestJson<CurrentUser>('/api/apartments/link', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
 export function fetchComplaints(accessToken: string): Promise<ComplaintListResponse> {
   return requestJson<ComplaintListResponse>('/api/complaints?limit=50&offset=0', accessToken)
 }

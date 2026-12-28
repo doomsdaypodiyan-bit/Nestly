@@ -95,6 +95,7 @@ from app.schemas.visitor import (
 )
 
 APT_A101 = "11111111-1111-4111-8111-111111111101"
+APT_A103 = "11111111-1111-4111-8111-111111111103"
 APT_B201 = "11111111-1111-4111-8111-111111111201"
 RESIDENT_1_ID = "aaaa1111-1111-4111-8111-111111111111"
 RESIDENT_2_ID = "bbbb2222-2222-4222-8222-222222222222"
@@ -238,6 +239,75 @@ class InMemoryTestRepository:
             )
             for a in profile.apartments
         ]
+
+    def list_available_apartments(
+        self, access_token: str | None = None
+    ) -> list[ApartmentRecord]:
+        occupied_ids = {
+            apt.id
+            for profile in self.profiles.values()
+            for apt in profile.apartments
+        }
+        return [
+            ApartmentRecord(
+                id=a.id,
+                block=a.block,
+                unit_number=a.unit_number,
+                floor_number=a.floor_number,
+                status=a.status,
+            )
+            for a in self.apartments.values()
+            if a.id not in occupied_ids and a.status != "maintenance"
+        ]
+
+    def link_resident_apartment(
+        self,
+        user_id: str,
+        email: str | None,
+        apartment_id: str,
+        relationship: str,
+        require_unassigned: bool = True,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse:
+        apt = self.apartments.get(apartment_id)
+        if apt is None:
+            raise ApiError(
+                status_code=404,
+                detail="Selected apartment unit was not found.",
+                error_code="APARTMENT_NOT_FOUND",
+            )
+        profile = self.profiles.get(user_id)
+        if profile is None:
+            raise ApiError(
+                status_code=404,
+                detail="User profile not found.",
+                error_code="PROFILE_NOT_FOUND",
+            )
+        if any(existing.id == apartment_id for existing in profile.apartments):
+            return profile
+        occupied_by_other = any(
+            existing.id == apartment_id
+            for uid, p in self.profiles.items()
+            if uid != user_id
+            for existing in p.apartments
+        )
+        if require_unassigned and occupied_by_other:
+            raise ApiError(
+                status_code=409,
+                detail="This apartment is already assigned to another resident. Ask a community admin to add you to the unit.",
+                error_code="APARTMENT_ALREADY_OCCUPIED",
+            )
+        new_status = "occupied" if apt.status == "vacant" else apt.status
+        updated_apt = apt.model_copy(update={"status": new_status, "relationship": relationship})
+        self.apartments[apartment_id] = updated_apt
+        updated_profile = profile.model_copy(
+            update={
+                "email": email or profile.email,
+                "apartments": [*profile.apartments, updated_apt],
+            }
+        )
+        self.profiles[user_id] = updated_profile
+        return updated_profile
 
     def is_active_resident_of(
         self, user_id: str, apartment_id: str, access_token: str | None = None
@@ -1972,6 +2042,14 @@ def test_repo() -> InMemoryTestRepository:
         status="occupied",
         relationship="owner",
     )
+    apt_a103 = ApartmentSummary(
+        id=APT_A103,
+        block="A",
+        unit_number="103",
+        floor_number=1,
+        status="vacant",
+        relationship="owner",
+    )
     apt_b201 = ApartmentSummary(
         id=APT_B201,
         block="B",
@@ -1982,7 +2060,7 @@ def test_repo() -> InMemoryTestRepository:
     )
 
     return InMemoryTestRepository(
-        apartments={APT_A101: apt_a101, APT_B201: apt_b201},
+        apartments={APT_A101: apt_a101, APT_A103: apt_a103, APT_B201: apt_b201},
         profiles={
             RESIDENT_1_ID: CurrentUserResponse(
                 id=RESIDENT_1_ID,

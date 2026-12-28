@@ -952,7 +952,10 @@ export function App() {
               accessToken={accessToken}
               user={user}
               familyMembers={familyMembers}
-              onUpdated={(updated) => setUser(updated)}
+              onUpdated={(updated) => {
+                setUser(updated)
+                void refreshRoleData(accessToken, updated)
+              }}
               onFamilyChanged={() => void refreshRoleData(accessToken, user)}
             />
           )}
@@ -997,6 +1000,10 @@ export function App() {
                   accessToken={accessToken}
                   apartments={user.apartments}
                   onCreated={() => void refreshRoleData(accessToken, user)}
+                  onApartmentLinked={(updated) => {
+                    setUser(updated)
+                    void refreshRoleData(accessToken, updated)
+                  }}
                 />
               )}
               <ComplaintList

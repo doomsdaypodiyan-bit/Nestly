@@ -6,7 +6,13 @@ from fastapi import APIRouter, Depends
 from app.api.deps import get_current_user, get_identity, get_repository
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
-from app.schemas.auth import ApartmentRecord, CurrentUserResponse, ProfileUpdate
+from app.schemas.auth import (
+    AdminApartmentAssignRequest,
+    ApartmentRecord,
+    CurrentUserResponse,
+    ProfileUpdate,
+    ResidentApartmentLinkRequest,
+)
 from app.schemas.common import ErrorResponse
 from app.services import auth_service
 
@@ -74,6 +80,76 @@ def list_apartments(
     """Return all apartments for admin/security, or own apartments for residents."""
     return auth_service.list_permitted_apartments(
         actor=current_user,
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.get(
+    "/apartments/available",
+    response_model=list[ApartmentRecord],
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+    summary="List unassigned apartment units available for resident onboarding",
+)
+def list_available_apartments(
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> list[ApartmentRecord]:
+    """Return apartments with no active resident assigned."""
+    return auth_service.list_available_apartments(
+        actor=current_user,
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.post(
+    "/apartments/link",
+    response_model=CurrentUserResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    },
+    summary="Link an unassigned apartment unit to the signed-in resident",
+)
+def link_own_apartment(
+    payload: ResidentApartmentLinkRequest,
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> CurrentUserResponse:
+    """Allow an unlinked resident to link an unassigned apartment unit."""
+    return auth_service.link_own_apartment(
+        actor=current_user,
+        payload=payload,
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
+@router.post(
+    "/apartments/assign",
+    response_model=CurrentUserResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+    },
+    summary="Assign an apartment unit to a resident (admin only)",
+)
+def assign_resident_apartment(
+    payload: AdminApartmentAssignRequest,
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> CurrentUserResponse:
+    """Allow community admins to assign a unit to any resident."""
+    return auth_service.admin_assign_apartment(
+        actor=current_user,
+        payload=payload,
         repo=repo,
         access_token=identity.access_token,
     )
