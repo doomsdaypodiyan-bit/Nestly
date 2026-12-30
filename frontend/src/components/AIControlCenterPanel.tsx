@@ -3,6 +3,7 @@ import {
   Activity,
   AlertCircle,
   Bot,
+  Building2,
   CheckCircle2,
   Clock,
   Play,
@@ -10,19 +11,27 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Users,
   Workflow,
   XCircle,
 } from 'lucide-react'
 import {
   ApiClientError,
+  assignResidentApartment,
   cancelWorkflowExecution,
   decideApproval,
   fetchAiControlDashboard,
+  fetchApartments,
+  fetchResidents,
   retryWorkflowExecution,
   toggleAiAgent,
   triggerWorkflow,
 } from '../lib/api'
-import type { AIControlCenterDashboard, CurrentUser } from '../types/nestly'
+import type {
+  AIControlCenterDashboard,
+  ApartmentRecord,
+  CurrentUser,
+} from '../types/nestly'
 
 interface AIControlCenterPanelProps {
   accessToken: string
@@ -30,7 +39,7 @@ interface AIControlCenterPanelProps {
   onRefreshParent: () => void
 }
 
-type ControlView = 'agents' | 'workflows' | 'approvals' | 'logs'
+type ControlView = 'agents' | 'workflows' | 'approvals' | 'logs' | 'residents'
 
 const TRIGGER_OPTIONS = [
   'visitor_registered',
@@ -83,12 +92,30 @@ export function AIControlCenterPanel({
   const [trigEntityId, setTrigEntityId] = useState<string>('demo-entity-001')
   const [trigFail, setTrigFail] = useState(false)
   const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({})
+  const [residents, setResidents] = useState<CurrentUser[]>([])
+  const [allApartments, setAllApartments] = useState<ApartmentRecord[]>([])
+  const [assignResidentId, setAssignResidentId] = useState('')
+  const [assignApartmentId, setAssignApartmentId] = useState('')
+  const [assignRel, setAssignRel] = useState<'owner' | 'tenant' | 'family'>('owner')
 
   const loadDashboard = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetchAiControlDashboard(accessToken)
+      const [res, resList, aptList] = await Promise.all([
+        fetchAiControlDashboard(accessToken),
+        fetchResidents(accessToken).catch(() => [] as CurrentUser[]),
+        fetchApartments(accessToken).catch(() => [] as ApartmentRecord[]),
+      ])
       setData(res)
+      setResidents(resList)
+      setAllApartments(aptList)
+      if (!assignResidentId && resList[0]) {
+        const unlinked = resList.find((r) => r.apartments.length === 0) ?? resList[0]
+        setAssignResidentId(unlinked.id)
+      }
+      if (!assignApartmentId && aptList[0]) {
+        setAssignApartmentId(aptList[0].id)
+      }
     } catch (err) {
       setBanner({
         kind: 'err',
@@ -97,7 +124,7 @@ export function AIControlCenterPanel({
     } finally {
       setLoading(false)
     }
-  }, [accessToken])
+  }, [accessToken, assignApartmentId, assignResidentId])
 
   useEffect(() => {
     if (user.role === 'admin') {
@@ -205,6 +232,33 @@ export function AIControlCenterPanel({
     }
   }
 
+  async function handleAssignResidentUnit(e: FormEvent) {
+    e.preventDefault()
+    if (!assignResidentId || !assignApartmentId) return
+    setBusyKey('assign-unit')
+    setBanner(null)
+    try {
+      const updated = await assignResidentApartment(accessToken, {
+        resident_id: assignResidentId,
+        apartment_id: assignApartmentId,
+        relationship: assignRel,
+      })
+      setBanner({
+        kind: 'ok',
+        text: `Assigned apartment to ${updated.display_name}.`,
+      })
+      await loadDashboard()
+      onRefreshParent()
+    } catch (err) {
+      setBanner({
+        kind: 'err',
+        text: err instanceof ApiClientError ? err.message : 'Failed to assign unit.',
+      })
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
   if (user.role !== 'admin') {
     return (
       <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-xs text-rose-800">
@@ -301,6 +355,11 @@ export function AIControlCenterPanel({
                 id: 'logs',
                 label: `Activity Logs (${data?.tool_logs.length ?? 0})`,
                 icon: Activity,
+              },
+              {
+                id: 'residents',
+                label: `Resident Units (${residents.length})`,
+                icon: Users,
               },
             ] as const
           ).map((t) => {
@@ -715,6 +774,104 @@ export function AIControlCenterPanel({
               )}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* VIEW 5: RESIDENT UNIT ASSIGNMENT */}
+      {view === 'residents' && (
+        <div className="space-y-6">
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+            <div className="flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-indigo-600" />
+              <h3 className="text-sm font-semibold text-slate-900">
+                Assign Apartment Unit to Resident
+              </h3>
+            </div>
+            <form onSubmit={handleAssignResidentUnit} className="grid gap-3 sm:grid-cols-4">
+              <select
+                value={assignResidentId}
+                onChange={(e) => setAssignResidentId(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+              >
+                {residents.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.display_name} ({r.apartments.length} unit{r.apartments.length === 1 ? '' : 's'})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={assignApartmentId}
+                onChange={(e) => setAssignApartmentId(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+              >
+                {allApartments.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    Block {a.block} · Unit {a.unit_number} ({a.status})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={assignRel}
+                onChange={(e) =>
+                  setAssignRel(e.target.value as 'owner' | 'tenant' | 'family')
+                }
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+              >
+                <option value="owner">Owner</option>
+                <option value="tenant">Tenant</option>
+                <option value="family">Family</option>
+              </select>
+              <button
+                type="submit"
+                disabled={busyKey === 'assign-unit' || !assignResidentId || !assignApartmentId}
+                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                {busyKey === 'assign-unit' ? 'Assigning...' : 'Assign Unit'}
+              </button>
+            </form>
+          </section>
+
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                <tr>
+                  <th className="px-4 py-3">Resident</th>
+                  <th className="px-4 py-3">Phone</th>
+                  <th className="px-4 py-3">Linked Apartments</th>
+                  <th className="px-4 py-3">Joined</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {residents.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-4 py-3 font-medium text-slate-900">{r.display_name}</td>
+                    <td className="px-4 py-3 text-slate-500">{r.phone || '—'}</td>
+                    <td className="px-4 py-3">
+                      {r.apartments.length === 0 ? (
+                        <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Unassigned
+                        </span>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {r.apartments.map((apt) => (
+                            <span
+                              key={apt.id}
+                              className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
+                            >
+                              Block {apt.block} · {apt.unit_number} ({apt.relationship})
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-slate-500">
+                      {new Date(r.created_at).toLocaleDateString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

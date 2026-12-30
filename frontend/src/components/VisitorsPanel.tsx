@@ -26,6 +26,7 @@ import type {
   VisitorCategory,
   VisitorStatus,
 } from '../types/nestly'
+import { LinkApartmentCard } from './LinkApartmentCard'
 
 interface VisitorsPanelProps {
   accessToken: string
@@ -35,6 +36,7 @@ interface VisitorsPanelProps {
   loading: boolean
   error: string | null
   onRefresh: () => void
+  onUserUpdated?: (updated: CurrentUser) => void
 }
 
 const VISITOR_STATUS_STYLE: Record<VisitorStatus, string> = {
@@ -63,6 +65,7 @@ export function VisitorsPanel({
   loading,
   error,
   onRefresh,
+  onUserUpdated,
 }: VisitorsPanelProps) {
   const defaultExpected = new Date(Date.now() + 5 * 60 * 1000).toISOString().slice(0, 16)
   const defaultExpiry = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString().slice(0, 16)
@@ -280,6 +283,10 @@ export function VisitorsPanel({
               )}
               <span>{feedback.msg}</span>
             </div>
+          )}
+
+          {user.role === 'resident' && apartments.length === 0 && onUserUpdated && (
+            <LinkApartmentCard accessToken={accessToken} onLinked={onUserUpdated} />
           )}
 
           <form onSubmit={handleRegister} className="mt-4 grid gap-4 sm:grid-cols-3">

@@ -180,6 +180,24 @@ export function linkOwnApartment(
   })
 }
 
+export function fetchResidents(accessToken: string): Promise<CurrentUser[]> {
+  return requestJson<CurrentUser[]>('/api/residents', accessToken)
+}
+
+export function assignResidentApartment(
+  accessToken: string,
+  input: {
+    resident_id: string
+    apartment_id: string
+    relationship: 'owner' | 'tenant' | 'family'
+  },
+): Promise<CurrentUser> {
+  return requestJson<CurrentUser>('/api/apartments/assign', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
 export function fetchComplaints(accessToken: string): Promise<ComplaintListResponse> {
   return requestJson<ComplaintListResponse>('/api/complaints?limit=50&offset=0', accessToken)
 }

@@ -130,6 +130,25 @@ def link_own_apartment(
     )
 
 
+@router.get(
+    "/residents",
+    response_model=list[CurrentUserResponse],
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+    summary="List resident profiles and linked apartments (admin only)",
+)
+def list_residents(
+    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
+) -> list[CurrentUserResponse]:
+    """Allow admins to inspect residents and their linked apartments."""
+    return auth_service.list_residents(
+        actor=current_user,
+        repo=repo,
+        access_token=identity.access_token,
+    )
+
+
 @router.post(
     "/apartments/assign",
     response_model=CurrentUserResponse,

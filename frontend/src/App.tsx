@@ -901,6 +901,10 @@ export function App() {
               error={null}
               onRefresh={() => void refreshRoleData(accessToken, user)}
               onNavigate={navigateTo}
+              onUserUpdated={(updated) => {
+                setUser(updated)
+                void refreshRoleData(accessToken, updated)
+              }}
             />
           )}
 
@@ -1041,6 +1045,10 @@ export function App() {
                 loading={loadingDomain}
                 error={null}
                 onRefresh={() => void refreshRoleData(accessToken, user)}
+                onUserUpdated={(updated) => {
+                  setUser(updated)
+                  void refreshRoleData(accessToken, updated)
+                }}
               />
             )}
 
@@ -1054,6 +1062,10 @@ export function App() {
               loading={loadingDomain}
               error={null}
               onRefresh={() => void refreshRoleData(accessToken, user)}
+              onUserUpdated={(updated) => {
+                setUser(updated)
+                void refreshRoleData(accessToken, updated)
+              }}
             />
           )}
 

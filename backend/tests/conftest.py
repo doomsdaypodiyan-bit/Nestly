@@ -260,6 +260,15 @@ class InMemoryTestRepository:
             if a.id not in occupied_ids and a.status != "maintenance"
         ]
 
+    def list_residents(
+        self, access_token: str | None = None
+    ) -> list[CurrentUserResponse]:
+        return [
+            p
+            for p in self.profiles.values()
+            if p.role == UserRole.RESIDENT
+        ]
+
     def link_resident_apartment(
         self,
         user_id: str,

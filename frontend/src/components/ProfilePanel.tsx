@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
   AlertCircle,
   Building2,
@@ -47,6 +47,12 @@ export function ProfilePanel({
   const [displayName, setDisplayName] = useState(user.display_name)
   const [phone, setPhone] = useState(user.phone ?? '')
   const [avatarUrl, setAvatarUrl] = useState(user.avatar_url ?? '')
+
+  useEffect(() => {
+    setDisplayName(user.display_name)
+    setPhone(user.phone ?? '')
+    setAvatarUrl(user.avatar_url ?? '')
+  }, [user.id, user.display_name, user.phone, user.avatar_url])
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null)
 

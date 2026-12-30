@@ -141,7 +141,7 @@ export function ComplaintList({
           <p className="mt-2 text-sm font-medium text-slate-700">No complaints recorded yet</p>
           <p className="mt-1 text-xs text-slate-500">
             {role === 'resident'
-              ? 'Submit your first complaint using the form above to verify the Supabase vertical slice.'
+              ? 'Submit your first maintenance complaint using the form above to track live repair progress.'
               : 'Resident complaints will appear here as they are submitted.'}
           </p>
         </div>

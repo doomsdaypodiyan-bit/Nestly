@@ -200,6 +200,19 @@ def test_admin_can_assign_occupied_apartment_to_another_resident(
     )
     assert forbidden.status_code == 403
 
+    res_forbidden = client.get(
+        "/api/residents",
+        headers={"Authorization": "Bearer token-resident-1"},
+    )
+    assert res_forbidden.status_code == 403
+
+    res_list = client.get(
+        "/api/residents",
+        headers={"Authorization": "Bearer token-admin"},
+    )
+    assert res_list.status_code == 200
+    assert any(r["id"] == new_user_id for r in res_list.json())
+
     assigned = client.post(
         "/api/apartments/assign",
         headers={"Authorization": "Bearer token-admin"},

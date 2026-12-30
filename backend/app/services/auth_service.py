@@ -121,6 +121,20 @@ def link_own_apartment(
     )
 
 
+def list_residents(
+    actor: CurrentUserResponse,
+    repo: DataRepository,
+    access_token: str | None = None,
+) -> list[CurrentUserResponse]:
+    """List resident profiles and their linked units (admin only)."""
+    require_roles(
+        actor,
+        {UserRole.ADMIN},
+        "Only community admins can list resident accounts.",
+    )
+    return repo.list_residents(access_token=access_token)
+
+
 def admin_assign_apartment(
     actor: CurrentUserResponse,
     payload: AdminApartmentAssignRequest,

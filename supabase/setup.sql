@@ -11,6 +11,7 @@ CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public
 AS $$
 BEGIN
     NEW.updated_at = timezone('utc', now());
@@ -1026,6 +1027,14 @@ CREATE TRIGGER trg_profiles_prevent_role_escalation
     FOR EACH ROW
     EXECUTE FUNCTION public.prevent_role_escalation();
 
+REVOKE ALL ON FUNCTION public.prevent_role_escalation() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.current_user_role() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.current_user_role() TO authenticated;
+REVOKE ALL ON FUNCTION public.is_active_resident_of(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_active_resident_of(UUID) TO authenticated;
+REVOKE ALL ON FUNCTION public.current_technician_id() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.current_technician_id() TO authenticated;
+
 -- Enable RLS across all 25 tables
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.apartments ENABLE ROW LEVEL SECURITY;
@@ -1075,18 +1084,18 @@ ALTER TABLE public.idempotency_records ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "profiles_select_own_or_admin" ON public.profiles;
 CREATE POLICY "profiles_select_own_or_admin"
     ON public.profiles FOR SELECT TO authenticated
-    USING (id = auth.uid() OR public.current_user_role() = 'admin');
+    USING (id = (select auth.uid()) OR public.current_user_role() = 'admin');
 
 DROP POLICY IF EXISTS "profiles_insert_own_resident" ON public.profiles;
 CREATE POLICY "profiles_insert_own_resident"
     ON public.profiles FOR INSERT TO authenticated
-    WITH CHECK (id = auth.uid() AND role = 'resident');
+    WITH CHECK (id = (select auth.uid()) AND role = 'resident');
 
 DROP POLICY IF EXISTS "profiles_update_own_or_admin" ON public.profiles;
 CREATE POLICY "profiles_update_own_or_admin"
     ON public.profiles FOR UPDATE TO authenticated
-    USING (id = auth.uid() OR public.current_user_role() = 'admin')
-    WITH CHECK (id = auth.uid() OR public.current_user_role() = 'admin');
+    USING (id = (select auth.uid()) OR public.current_user_role() = 'admin')
+    WITH CHECK (id = (select auth.uid()) OR public.current_user_role() = 'admin');
 
 DROP POLICY IF EXISTS "apartments_select_member_or_staff" ON public.apartments;
 CREATE POLICY "apartments_select_member_or_staff"

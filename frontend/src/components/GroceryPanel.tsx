@@ -64,6 +64,7 @@ import type {
   VendorComparisonOption,
   VendorQuote,
 } from '../types/nestly'
+import { LinkApartmentCard } from './LinkApartmentCard'
 
 interface GroceryPanelProps {
   accessToken: string
@@ -74,6 +75,7 @@ interface GroceryPanelProps {
   loading: boolean
   error: string | null
   onRefresh: () => void
+  onUserUpdated?: (updated: CurrentUser) => void
 }
 
 type SectionView = 'marketplace' | 'group_buy' | 'orders' | 'admin_inventory' | 'legacy_demand'
@@ -128,6 +130,7 @@ export function GroceryPanel({
   loading,
   error,
   onRefresh,
+  onUserUpdated,
 }: GroceryPanelProps) {
   const isResident = user.role === 'resident'
   const isAdmin = user.role === 'admin'
@@ -151,6 +154,12 @@ export function GroceryPanel({
   const [fulfillmentType, setFulfillmentType] = useState<FulfillmentType>('delivery')
   const [selectedAptId, setSelectedAptId] = useState<string>(user.apartments[0]?.id ?? '')
   const [orderNotes, setOrderNotes] = useState('')
+
+  useEffect(() => {
+    if (!selectedAptId && user.apartments[0]?.id) {
+      setSelectedAptId(user.apartments[0].id)
+    }
+  }, [selectedAptId, user.apartments])
   const [orders, setOrders] = useState<MarketplaceOrder[]>([])
   const [campaigns, setCampaigns] = useState<GroupCampaign[]>([])
   const [joinQtyMap, setJoinQtyMap] = useState<Record<string, string>>({})
@@ -636,6 +645,14 @@ export function GroceryPanel({
 
   return (
     <div className="space-y-6">
+      {isResident && user.apartments.length === 0 && onUserUpdated && (
+        <LinkApartmentCard
+          accessToken={accessToken}
+          onLinked={onUserUpdated}
+          compact
+        />
+      )}
+
       {/* Header & Metrics Bar */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1057,7 +1074,7 @@ export function GroceryPanel({
 
                   <button
                     type="submit"
-                    disabled={busyKey === 'checkout'}
+                    disabled={busyKey === 'checkout' || (isResident && user.apartments.length === 0)}
                     className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
                     {busyKey === 'checkout' ? 'Confirming Order...' : 'Confirm Individual Order'}

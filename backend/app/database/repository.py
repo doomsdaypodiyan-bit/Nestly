@@ -203,6 +203,10 @@ class DataRepository(Protocol):
         self, access_token: str | None = None
     ) -> list[ApartmentRecord]: ...
 
+    def list_residents(
+        self, access_token: str | None = None
+    ) -> list[CurrentUserResponse]: ...
+
     def link_resident_apartment(
         self,
         user_id: str,
@@ -1230,6 +1234,66 @@ class SupabaseRepository:
             apt
             for apt in all_apts
             if apt.id not in occupied_ids and apt.status != "maintenance"
+        ]
+
+    def list_residents(
+        self, access_token: str | None = None
+    ) -> list[CurrentUserResponse]:
+        client = self._client(access_token)
+        prof_res = (
+            client.table("profiles")
+            .select("id, role, display_name, phone, avatar_url, created_at")
+            .eq("role", UserRole.RESIDENT.value)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        now_iso = datetime.now(timezone.utc).isoformat()
+        ra_res = (
+            client.table("resident_apartments")
+            .select(
+                "resident_id, relationship, active_from, active_to, apartments(id, block, unit_number, floor_number, status)"
+            )
+            .lte("active_from", now_iso)
+            .execute()
+        )
+        apts_by_resident: dict[str, list[ApartmentSummary]] = {}
+        for membership in ra_res.data or []:
+            active_to = membership.get("active_to")
+            if active_to and str(active_to) <= now_iso:
+                continue
+            apt = membership.get("apartments")
+            if isinstance(apt, list):
+                apt = apt[0] if apt else None
+            if not apt:
+                continue
+            rid = str(membership["resident_id"])
+            apts_by_resident.setdefault(rid, []).append(
+                ApartmentSummary(
+                    id=str(apt["id"]),
+                    block=apt["block"],
+                    unit_number=apt["unit_number"],
+                    floor_number=(
+                        int(apt["floor_number"])
+                        if apt.get("floor_number") is not None
+                        else None
+                    ),
+                    status=apt["status"],
+                    relationship=membership["relationship"],
+                )
+            )
+
+        return [
+            CurrentUserResponse(
+                id=str(row["id"]),
+                email=None,
+                role=UserRole(row["role"]),
+                display_name=row["display_name"],
+                phone=row.get("phone"),
+                avatar_url=row.get("avatar_url"),
+                created_at=row["created_at"],
+                apartments=apts_by_resident.get(str(row["id"]), []),
+            )
+            for row in (prof_res.data or [])
         ]
 
     def link_resident_apartment(

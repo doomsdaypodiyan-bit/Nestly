@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { ApiClientError, executeAgent } from '../lib/api'
 import type { AgentExecuteResponse, CurrentUser, ResidentDashboardSummary } from '../types/nestly'
+import { LinkApartmentCard } from './LinkApartmentCard'
 
 interface ResidentDashboardPanelProps {
   accessToken: string
@@ -23,6 +24,7 @@ interface ResidentDashboardPanelProps {
   error: string | null
   onRefresh: () => void
   onNavigate: (tab: string) => void
+  onUserUpdated?: (updated: CurrentUser) => void
 }
 
 const STATUS_BAR_COLORS: Record<string, string> = {
@@ -40,6 +42,7 @@ export function ResidentDashboardPanel({
   error,
   onRefresh,
   onNavigate,
+  onUserUpdated,
 }: ResidentDashboardPanelProps) {
   const [aiInput, setAiInput] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
@@ -118,6 +121,14 @@ export function ResidentDashboardPanel({
           </div>
         </div>
       </section>
+
+      {user.role === 'resident' && user.apartments.length === 0 && onUserUpdated && (
+        <LinkApartmentCard
+          accessToken={accessToken}
+          onLinked={onUserUpdated}
+          compact
+        />
+      )}
 
       {error && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
