@@ -1,4 +1,6 @@
-export type UserRole = 'resident' | 'admin' | 'security' | 'technician'
+export type UserRole = 'resident' | 'admin' | 'security' | 'maintenance'
+
+export type AccountStatus = 'pending' | 'active' | 'rejected' | 'suspended' | 'deactivated'
 
 export type ComplaintCategory =
   | 'plumbing'
@@ -53,11 +55,36 @@ export interface CurrentUser {
   id: string
   email: string | null
   role: UserRole
+  status: AccountStatus
+  email_verified: boolean
+  profile_completed: boolean
+  invited_role: UserRole | null
+  status_reason: string | null
+  skills: string[]
   display_name: string
   phone: string | null
   avatar_url: string | null
   created_at: string
   apartments: ApartmentSummary[]
+}
+
+export interface StaffInvitation {
+  id: string
+  email: string
+  invited_role: UserRole
+  display_name: string | null
+  skills: string[]
+  invited_by: string | null
+  status: 'invited' | 'registered' | 'revoked'
+  email_sent: boolean
+  note: string | null
+  expires_at: string
+  created_at: string
+}
+
+export interface AdminUserDirectory {
+  users: CurrentUser[]
+  invitations: StaffInvitation[]
 }
 
 export interface Complaint {

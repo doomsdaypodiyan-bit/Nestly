@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import get_current_user, get_identity, get_repository
+from app.api.deps import get_active_user, get_identity, get_repository
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse
@@ -37,7 +37,7 @@ router = APIRouter(prefix="/api", tags=["Grocery & Procurement"])
 )
 def create_grocery_request(
     payload: GroceryRequestCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroceryRequestResponse:
@@ -57,7 +57,7 @@ def create_grocery_request(
     summary="List grocery requests",
 )
 def list_grocery_requests(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     limit: int = Query(default=20, ge=1, le=100),
@@ -80,7 +80,7 @@ def list_grocery_requests(
     summary="Aggregate open grocery demand with unit normalization",
 )
 def aggregate_grocery_requests(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> DemandAggregationResponse:
@@ -97,7 +97,7 @@ def aggregate_grocery_requests(
     summary="List active grocery vendors",
 )
 def list_vendors(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[VendorResponse]:
@@ -115,7 +115,7 @@ def list_vendors(
 )
 def list_vendor_quotes(
     vendor_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[VendorQuoteResponse]:
@@ -135,7 +135,7 @@ def list_vendor_quotes(
     summary="Compare vendor prices for a product (demo/real labeled)",
 )
 def compare_vendor_prices(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     product: str | None = Query(default=None),
@@ -156,7 +156,7 @@ def compare_vendor_prices(
     summary="List group procurement proposals",
 )
 def list_group_orders(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[GroupOrderResponse]:
@@ -180,7 +180,7 @@ def list_group_orders(
 def decide_group_order_approval(
     order_id: UUID,
     payload: GroupOrderApprovalRequest,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroupOrderResponse:
@@ -208,7 +208,7 @@ def decide_group_order_approval(
 )
 def propose_group_order(
     payload: GroupOrderProposeRequest,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroupOrderResponse:
@@ -234,7 +234,7 @@ def propose_group_order(
 def update_group_order_status(
     order_id: UUID,
     payload: GroupOrderStatusUpdate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroupOrderResponse:
@@ -261,7 +261,7 @@ def update_group_order_status(
 def adjust_group_order_price(
     order_id: UUID,
     payload: GroupOrderPriceUpdate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroupOrderResponse:

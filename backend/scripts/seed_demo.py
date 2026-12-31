@@ -81,8 +81,8 @@ DEMO_USERS = [
     },
     {
         "email": "tech1@nestly.local",
-        "role": "technician",
-        "display_name": "Carlos Rivera (Tech)",
+        "role": "maintenance",
+        "display_name": "Carlos Rivera (Maintenance)",
         "phone": "+1-555-0177",
         "skills": ["plumbing", "hvac"],
     },
@@ -169,7 +169,7 @@ def main() -> int:
                     }
                 ).execute()
 
-        if spec["role"] == "technician":
+        if spec["role"] == "maintenance":
             client.table("technicians").upsert(
                 {
                     "profile_id": uid,

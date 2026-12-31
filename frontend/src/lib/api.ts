@@ -1,4 +1,6 @@
 import type {
+  AccountStatus,
+  AdminUserDirectory,
   AgentExecuteResponse,
   AgentExecutionSummary,
   AgentMetrics,
@@ -40,7 +42,9 @@ import type {
   ResidentDashboardSummary,
   SecurityAlert,
   SecurityDashboardSummary,
+  StaffInvitation,
   Technician,
+  UserRole,
   Vendor,
   VendorComparisonOption,
   AIAgent,
@@ -154,7 +158,12 @@ export function fetchCurrentUser(accessToken: string): Promise<CurrentUser> {
 
 export function updateProfile(
   accessToken: string,
-  input: { display_name?: string; phone?: string; avatar_url?: string },
+  input: {
+    display_name?: string
+    phone?: string
+    avatar_url?: string
+    skills?: string[]
+  },
 ): Promise<CurrentUser> {
   return requestJson<CurrentUser>('/api/profile', accessToken, {
     method: 'PATCH',
@@ -194,6 +203,59 @@ export function assignResidentApartment(
 ): Promise<CurrentUser> {
   return requestJson<CurrentUser>('/api/apartments/assign', accessToken, {
     method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function fetchAdminUsers(accessToken: string): Promise<AdminUserDirectory> {
+  return requestJson<AdminUserDirectory>('/api/admin/users', accessToken)
+}
+
+export function inviteStaffMember(
+  accessToken: string,
+  input: {
+    email: string
+    role: 'security' | 'maintenance'
+    display_name?: string
+    skills?: string[]
+    redirect_url?: string
+  },
+): Promise<StaffInvitation> {
+  return requestJson<StaffInvitation>('/api/admin/users/invite', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function revokeStaffInvitation(
+  accessToken: string,
+  invitationId: string,
+): Promise<{ status: string; id: string }> {
+  return requestJson<{ status: string; id: string }>(
+    `/api/admin/users/invitations/${invitationId}`,
+    accessToken,
+    { method: 'DELETE' },
+  )
+}
+
+export function updateAdminUserStatus(
+  accessToken: string,
+  userId: string,
+  input: { status: AccountStatus; reason?: string },
+): Promise<CurrentUser> {
+  return requestJson<CurrentUser>(`/api/admin/users/${userId}/status`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })
+}
+
+export function updateAdminUserRole(
+  accessToken: string,
+  userId: string,
+  input: { role: UserRole; skills?: string[] },
+): Promise<CurrentUser> {
+  return requestJson<CurrentUser>(`/api/admin/users/${userId}/role`, accessToken, {
+    method: 'PATCH',
     body: JSON.stringify(input),
   })
 }

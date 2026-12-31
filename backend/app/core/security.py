@@ -29,6 +29,7 @@ class AuthenticatedIdentity:
     access_token: str
     display_name: str | None = None
     avatar_url: str | None = None
+    email_verified: bool = True
 
 
 def _extract_profile_metadata(user: object) -> tuple[str | None, str | None]:
@@ -82,10 +83,15 @@ class TokenVerifier:
             )
 
         display_name, avatar_url = _extract_profile_metadata(user)
+        email_verified = bool(
+            getattr(user, "email_confirmed_at", None)
+            or getattr(user, "confirmed_at", None)
+        )
         return AuthenticatedIdentity(
             user_id=str(user.id),
             email=getattr(user, "email", None),
             access_token=token,
             display_name=display_name,
             avatar_url=avatar_url,
+            email_verified=email_verified,
         )

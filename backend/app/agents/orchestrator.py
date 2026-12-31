@@ -620,7 +620,7 @@ class CommunityOrchestrator:
         if any(w in text for w in ("show", "list", "view", "check", "my complaints", "work order", "assigned", "status")) and not any(
             w in text for w in ("submit", "report", "leak", "broken", "flicker", "clog", "repair", "not working")
         ):
-            if actor.role == UserRole.TECHNICIAN or "work order" in text or "assigned" in text:
+            if actor.role == UserRole.MAINTENANCE or "work order" in text or "assigned" in text:
                 state.intent = "list_work_orders"
                 state.plan = [{"tool": "get_work_orders", "args": {}}]
                 return
@@ -636,7 +636,7 @@ class CommunityOrchestrator:
             ]
             return
 
-        if actor.role == UserRole.TECHNICIAN:
+        if actor.role == UserRole.MAINTENANCE:
             state.intent = "list_work_orders"
             state.plan = [{"tool": "get_work_orders", "args": {}}]
             return

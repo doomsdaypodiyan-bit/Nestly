@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
 
-from app.api.deps import get_current_user, get_identity, get_repository
+from app.api.deps import get_active_user, get_identity, get_repository
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse, UserRole
@@ -30,7 +30,7 @@ router = APIRouter(prefix="/api", tags=["AI Control Center & Workflows"])
     summary="Get Admin AI Agent Control Center dashboard (admin only)",
 )
 def get_ai_control_dashboard(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> AIControlCenterDashboardResponse:
@@ -46,7 +46,7 @@ def get_ai_control_dashboard(
     summary="List specialist AI agents and enabled status",
 )
 def list_ai_agents(
-    _current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    _current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[AIAgentResponse]:
@@ -62,7 +62,7 @@ def list_ai_agents(
 def toggle_ai_agent(
     agent_key: str,
     payload: AIAgentToggleRequest,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> AIAgentResponse:
@@ -85,7 +85,7 @@ def toggle_ai_agent(
 def trigger_workflow(
     payload: WorkflowTriggerRequest,
     background_tasks: BackgroundTasks,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     run_async: bool = Query(default=False),
@@ -107,7 +107,7 @@ def trigger_workflow(
     summary="List workflow executions scoped to role",
 )
 def list_workflow_executions(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[WorkflowExecutionResponse]:
@@ -125,7 +125,7 @@ def list_workflow_executions(
 )
 def retry_workflow(
     execution_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> WorkflowExecutionResponse:
@@ -145,7 +145,7 @@ def retry_workflow(
 )
 def cancel_workflow(
     execution_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> WorkflowExecutionResponse:
@@ -164,7 +164,7 @@ def cancel_workflow(
     summary="List pending and historical human approval checkpoints",
 )
 def list_approvals(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[ApprovalRequestResponse]:
@@ -182,7 +182,7 @@ def list_approvals(
 def decide_approval(
     approval_id: UUID,
     payload: ApprovalDecisionPayload,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> ApprovalRequestResponse:

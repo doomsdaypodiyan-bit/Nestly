@@ -4,11 +4,22 @@ from fastapi import status
 
 from app.core.security import ApiError
 from app.database.repository import DataRepository
-from app.schemas.auth import CurrentUserResponse, UserRole
+from app.schemas.auth import AccountStatus, CurrentUserResponse, UserRole
+
+
+def require_active_account(actor: CurrentUserResponse) -> None:
+    """Ensure the authenticated user account is active."""
+    if actor.status != AccountStatus.ACTIVE:
+        raise ApiError(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Account status is '{actor.status.value}'. Active account approval is required.",
+            error_code="ACCOUNT_NOT_ACTIVE",
+        )
 
 
 def require_roles(actor: CurrentUserResponse, allowed: set[UserRole], message: str) -> None:
-    """Enforce server-validated role membership."""
+    """Enforce active account status and server-validated role membership."""
+    require_active_account(actor)
     if actor.role not in allowed:
         raise ApiError(
             status_code=status.HTTP_403_FORBIDDEN,

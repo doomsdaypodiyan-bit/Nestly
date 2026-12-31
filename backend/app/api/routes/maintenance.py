@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import get_current_user, get_identity, get_repository
+from app.api.deps import get_active_user, get_identity, get_repository
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse
@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api", tags=["Maintenance"])
     summary="List active technicians",
 )
 def list_technicians(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[TechnicianResponse]:
@@ -48,7 +48,7 @@ def list_technicians(
     summary="List eligible available technicians ranked by skill and workload",
 )
 def list_eligible_technicians(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     category: ComplaintCategory | None = Query(default=None),
@@ -76,7 +76,7 @@ def list_eligible_technicians(
 )
 def create_work_order(
     payload: WorkOrderCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> WorkOrderResponse:
@@ -96,7 +96,7 @@ def create_work_order(
     summary="List work orders (all for admin, assigned-only for technician)",
 )
 def list_work_orders(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     work_status: WorkOrderStatus | None = Query(default=None, alias="status"),
@@ -128,7 +128,7 @@ def list_work_orders(
 def update_work_order_status(
     work_order_id: UUID,
     payload: WorkOrderStatusUpdate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> WorkOrderResponse:

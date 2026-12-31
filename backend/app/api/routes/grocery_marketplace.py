@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import get_current_user, get_identity, get_repository, get_settings
+from app.api.deps import get_active_user, get_identity, get_repository, get_settings
 from app.core.config import Settings
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
@@ -39,7 +39,7 @@ router = APIRouter(prefix="/api/marketplace", tags=["Grocery Marketplace & AI Gr
     summary="List grocery product categories",
 )
 def list_categories(
-    _current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    _current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[GroceryCategoryResponse]:
@@ -53,7 +53,7 @@ def list_categories(
     summary="List grocery products with live stock & bulk pricing",
 )
 def list_products(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     category_id: UUID | None = Query(default=None),
@@ -79,7 +79,7 @@ def list_products(
 )
 def create_product(
     payload: GroceryProductCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroceryProductResponse:
@@ -97,7 +97,7 @@ def create_product(
 def update_product(
     product_id: UUID,
     payload: GroceryProductUpdate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroceryProductResponse:
@@ -113,7 +113,7 @@ def update_product(
     summary="Get signed-in resident's shopping cart",
 )
 def get_cart(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> ShoppingCartResponse:
@@ -128,7 +128,7 @@ def get_cart(
 )
 def add_cart_item(
     payload: CartItemAddRequest,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> ShoppingCartResponse:
@@ -146,7 +146,7 @@ def add_cart_item(
 def update_cart_item(
     product_id: UUID,
     payload: CartItemUpdateRequest,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> ShoppingCartResponse:
@@ -163,7 +163,7 @@ def update_cart_item(
 )
 def remove_cart_item(
     product_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> ShoppingCartResponse:
@@ -181,7 +181,7 @@ def remove_cart_item(
 )
 def checkout_order(
     payload: GroceryOrderCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroceryOrderResponse:
@@ -197,7 +197,7 @@ def checkout_order(
     summary="List individual grocery orders (own for residents, all for admin)",
 )
 def list_orders(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[GroceryOrderResponse]:
@@ -213,7 +213,7 @@ def list_orders(
 def update_order_status(
     order_id: UUID,
     payload: GroceryOrderStatusUpdate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroceryOrderResponse:
@@ -229,7 +229,7 @@ def update_order_status(
     summary="List community group purchase campaigns with live progress",
 )
 def list_campaigns(
-    _current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    _current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[GroupCampaignResponse]:
@@ -245,7 +245,7 @@ def list_campaigns(
 )
 def create_campaign(
     payload: GroupCampaignCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroupCampaignResponse:
@@ -263,7 +263,7 @@ def create_campaign(
 def join_campaign(
     campaign_id: UUID,
     payload: GroupCampaignJoinRequest,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroupCampaignResponse:
@@ -280,7 +280,7 @@ def join_campaign(
 )
 def approve_campaign(
     campaign_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroupCampaignResponse:
@@ -298,7 +298,7 @@ def approve_campaign(
 def update_campaign_status(
     campaign_id: UUID,
     payload: GroupCampaignStatusUpdate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> GroupCampaignResponse:
@@ -314,7 +314,7 @@ def update_campaign_status(
     summary="Run AI Grocery Agent demand analysis across DB requests & orders",
 )
 def analyze_grocery_demand(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     settings: Annotated[Settings, Depends(get_settings)],
     repo: Annotated[DataRepository, Depends(get_repository)],

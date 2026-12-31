@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import get_current_user, get_identity, get_repository
+from app.api.deps import get_active_user, get_identity, get_repository
 from app.core.config import Settings, get_settings
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
@@ -38,7 +38,7 @@ router = APIRouter(prefix="/api/complaints", tags=["Complaints"])
 )
 def create_complaint(
     payload: ComplaintCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> ComplaintResponse:
@@ -58,7 +58,7 @@ def create_complaint(
     summary="List complaints permitted for the authenticated user",
 )
 def list_complaints(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     complaint_status: ComplaintStatus | None = Query(default=None, alias="status"),
@@ -90,7 +90,7 @@ def list_complaints(
 )
 def get_complaint(
     complaint_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> ComplaintResponse:
@@ -116,7 +116,7 @@ def get_complaint(
 def update_complaint(
     complaint_id: UUID,
     payload: ComplaintUpdate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> ComplaintResponse:
@@ -142,7 +142,7 @@ def update_complaint(
 )
 def classify_complaint(
     complaint_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     settings: Annotated[Settings, Depends(get_settings)],
     repo: Annotated[DataRepository, Depends(get_repository)],
@@ -170,7 +170,7 @@ def classify_complaint(
 )
 def confirm_complaint_resolution(
     complaint_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     payload: ConfirmResolutionRequest | None = None,

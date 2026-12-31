@@ -25,18 +25,88 @@ $$;
 
 CREATE TABLE IF NOT EXISTS public.profiles (
     id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-    role TEXT NOT NULL DEFAULT 'resident'
-        CHECK (role IN ('resident', 'admin', 'security', 'technician')),
+    email TEXT,
+    role TEXT NOT NULL DEFAULT 'resident',
+    status TEXT NOT NULL DEFAULT 'active',
+    email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    profile_completed BOOLEAN NOT NULL DEFAULT TRUE,
+    invited_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    invited_role TEXT,
+    status_reason TEXT,
+    reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    reviewed_at TIMESTAMPTZ,
     display_name TEXT NOT NULL,
     phone TEXT,
     avatar_url TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
 );
 
 ALTER TABLE public.profiles
-    ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+    ADD COLUMN IF NOT EXISTS email TEXT,
+    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active',
+    ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS profile_completed BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS invited_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS invited_role TEXT,
+    ADD COLUMN IF NOT EXISTS status_reason TEXT,
+    ADD COLUMN IF NOT EXISTS reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS avatar_url TEXT,
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now());
+
+DO $$
+DECLARE
+    con_name TEXT;
+BEGIN
+    SELECT c.conname INTO con_name
+    FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+    WHERE c.conrelid = 'public.profiles'::regclass
+      AND c.contype = 'c'
+      AND a.attname = 'role'
+    LIMIT 1;
+    IF con_name IS NOT NULL THEN
+        EXECUTE format('ALTER TABLE public.profiles DROP CONSTRAINT %I', con_name);
+    END IF;
+END $$;
+
+UPDATE public.profiles SET role = 'maintenance' WHERE role = 'technician';
+
+ALTER TABLE public.profiles
+    DROP CONSTRAINT IF EXISTS profiles_role_check,
+    ADD CONSTRAINT profiles_role_check
+        CHECK (role IN ('resident', 'admin', 'security', 'maintenance'));
+
+ALTER TABLE public.profiles
+    DROP CONSTRAINT IF EXISTS profiles_status_check,
+    ADD CONSTRAINT profiles_status_check
+        CHECK (status IN ('pending', 'active', 'rejected', 'suspended', 'deactivated'));
+
+ALTER TABLE public.profiles
+    DROP CONSTRAINT IF EXISTS profiles_invited_role_check,
+    ADD CONSTRAINT profiles_invited_role_check
+        CHECK (invited_role IS NULL OR invited_role IN ('security', 'maintenance', 'admin'));
 
 CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
+CREATE INDEX IF NOT EXISTS idx_profiles_status ON public.profiles(status);
+
+CREATE TABLE IF NOT EXISTS public.staff_invitations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email TEXT NOT NULL,
+    invited_role TEXT NOT NULL CHECK (invited_role IN ('security', 'maintenance')),
+    display_name TEXT,
+    skills TEXT[] NOT NULL DEFAULT '{}',
+    invited_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'invited'
+        CHECK (status IN ('invited', 'registered', 'revoked')),
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT (timezone('utc', now()) + interval '7 days'),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_staff_invitations_email_lower
+    ON public.staff_invitations(lower(email));
 
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
@@ -44,23 +114,106 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+    v_invite RECORD;
+    v_role TEXT := 'resident';
+    v_status TEXT := 'active';
+    v_profile_completed BOOLEAN := TRUE;
+    v_invited_by UUID := NULL;
+    v_invited_role TEXT := NULL;
+    v_display_name TEXT;
+    v_avatar_url TEXT;
+    v_email_verified BOOLEAN := (NEW.email_confirmed_at IS NOT NULL);
 BEGIN
-    INSERT INTO public.profiles (id, role, display_name, avatar_url)
+    v_display_name := COALESCE(
+        NULLIF(trim(NEW.raw_user_meta_data ->> 'display_name'), ''),
+        NULLIF(trim(NEW.raw_user_meta_data ->> 'full_name'), ''),
+        NULLIF(trim(NEW.raw_user_meta_data ->> 'name'), ''),
+        split_part(COALESCE(NEW.email, 'resident'), '@', 1)
+    );
+    v_avatar_url := COALESCE(
+        NULLIF(trim(NEW.raw_user_meta_data ->> 'avatar_url'), ''),
+        NULLIF(trim(NEW.raw_user_meta_data ->> 'picture'), '')
+    );
+
+    IF NEW.email IS NOT NULL THEN
+        SELECT id, invited_role, invited_by, display_name, skills
+        INTO v_invite
+        FROM public.staff_invitations
+        WHERE lower(email) = lower(NEW.email)
+          AND status = 'invited'
+          AND expires_at > timezone('utc', now())
+        ORDER BY created_at DESC
+        LIMIT 1;
+
+        IF FOUND THEN
+            v_role := v_invite.invited_role;
+            v_status := 'pending';
+            v_profile_completed := FALSE;
+            v_invited_by := v_invite.invited_by;
+            v_invited_role := v_invite.invited_role;
+            IF NULLIF(trim(COALESCE(v_invite.display_name, '')), '') IS NOT NULL
+               AND NULLIF(trim(COALESCE(NEW.raw_user_meta_data ->> 'display_name', '')), '') IS NULL THEN
+                v_display_name := trim(v_invite.display_name);
+            END IF;
+        END IF;
+    END IF;
+
+    INSERT INTO public.profiles (
+        id,
+        email,
+        role,
+        status,
+        email_verified,
+        profile_completed,
+        invited_by,
+        invited_role,
+        display_name,
+        avatar_url
+    )
     VALUES (
         NEW.id,
-        'resident',
-        COALESCE(
-            NULLIF(trim(NEW.raw_user_meta_data ->> 'display_name'), ''),
-            NULLIF(trim(NEW.raw_user_meta_data ->> 'full_name'), ''),
-            NULLIF(trim(NEW.raw_user_meta_data ->> 'name'), ''),
-            split_part(COALESCE(NEW.email, 'resident'), '@', 1)
-        ),
-        COALESCE(
-            NULLIF(trim(NEW.raw_user_meta_data ->> 'avatar_url'), ''),
-            NULLIF(trim(NEW.raw_user_meta_data ->> 'picture'), '')
-        )
+        NEW.email,
+        v_role,
+        v_status,
+        v_email_verified,
+        v_profile_completed,
+        v_invited_by,
+        v_invited_role,
+        v_display_name,
+        v_avatar_url
     )
     ON CONFLICT (id) DO NOTHING;
+
+    IF v_invite.id IS NOT NULL THEN
+        UPDATE public.staff_invitations
+        SET status = 'registered',
+            updated_at = timezone('utc', now())
+        WHERE id = v_invite.id;
+
+        IF v_role = 'maintenance' THEN
+            INSERT INTO public.technicians (profile_id, skills, availability_status, active)
+            VALUES (NEW.id, COALESCE(v_invite.skills, '{}'), 'available', FALSE)
+            ON CONFLICT (profile_id) DO NOTHING;
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.handle_auth_user_updated()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    UPDATE public.profiles
+    SET email = COALESCE(NEW.email, email),
+        email_verified = (NEW.email_confirmed_at IS NOT NULL),
+        updated_at = timezone('utc', now())
+    WHERE id = NEW.id;
     RETURN NEW;
 END;
 $$;
@@ -71,7 +224,14 @@ CREATE TRIGGER on_auth_user_created
     FOR EACH ROW
     EXECUTE FUNCTION public.handle_new_user();
 
+DROP TRIGGER IF EXISTS on_auth_user_updated ON auth.users;
+CREATE TRIGGER on_auth_user_updated
+    AFTER UPDATE OF email_confirmed_at, email ON auth.users
+    FOR EACH ROW
+    EXECUTE FUNCTION public.handle_auth_user_updated();
+
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.handle_auth_user_updated() FROM PUBLIC, anon, authenticated;
 
 CREATE TABLE IF NOT EXISTS public.apartments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

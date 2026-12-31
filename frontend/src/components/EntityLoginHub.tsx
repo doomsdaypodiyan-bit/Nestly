@@ -23,21 +23,21 @@ const ENTITY_ICONS: Record<UserRole, typeof Home> = {
   resident: Home,
   security: ShieldCheck,
   admin: Shield,
-  technician: Wrench,
+  maintenance: Wrench,
 }
 
 const ROLE_SUBTITLES: Record<UserRole, string> = {
   resident: 'Apartments, complaints, bookings & groceries',
   security: 'Gate passes, visitor checks & deliveries',
   admin: 'AI Control Center, approvals & dispatch',
-  technician: 'Assigned maintenance & repair tickets',
+  maintenance: 'Assigned maintenance & repair tickets',
 }
 
 const DARK_ICON_BADGE: Record<UserRole, string> = {
   resident: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300',
   security: 'border-amber-500/35 bg-amber-500/15 text-amber-300',
   admin: 'border-indigo-500/35 bg-indigo-500/15 text-indigo-300',
-  technician: 'border-sky-500/35 bg-sky-500/15 text-sky-300',
+  maintenance: 'border-sky-500/35 bg-sky-500/15 text-sky-300',
 }
 
 const DARK_CARD_HOVER: Record<UserRole, string> = {
@@ -47,7 +47,7 @@ const DARK_CARD_HOVER: Record<UserRole, string> = {
     'hover:border-amber-400/50 hover:bg-zinc-900 hover:shadow-lg hover:shadow-amber-950/40 focus-visible:outline-amber-400',
   admin:
     'hover:border-indigo-400/50 hover:bg-zinc-900 hover:shadow-lg hover:shadow-indigo-950/40 focus-visible:outline-indigo-400',
-  technician:
+  maintenance:
     'hover:border-sky-400/50 hover:bg-zinc-900 hover:shadow-lg hover:shadow-sky-950/40 focus-visible:outline-sky-400',
 }
 
@@ -58,7 +58,7 @@ const DARK_CARD_SELECTED: Record<UserRole, string> = {
     'border-amber-400 bg-amber-950/40 ring-2 ring-amber-400/35 shadow-lg shadow-amber-950/60',
   admin:
     'border-indigo-400 bg-indigo-950/40 ring-2 ring-indigo-400/35 shadow-lg shadow-indigo-950/60',
-  technician:
+  maintenance:
     'border-sky-400 bg-sky-950/40 ring-2 ring-sky-400/35 shadow-lg shadow-sky-950/60',
 }
 
@@ -66,7 +66,7 @@ const DARK_SELECTED_PILL: Record<UserRole, string> = {
   resident: 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200',
   security: 'border-amber-400/40 bg-amber-500/20 text-amber-200',
   admin: 'border-indigo-400/40 bg-indigo-500/20 text-indigo-200',
-  technician: 'border-sky-400/40 bg-sky-500/20 text-sky-200',
+  maintenance: 'border-sky-400/40 bg-sky-500/20 text-sky-200',
 }
 
 export function EntityLoginHub({

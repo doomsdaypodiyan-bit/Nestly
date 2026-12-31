@@ -34,7 +34,7 @@ export interface EntityPortalConfig {
   pillActiveClass: string
 }
 
-export const ENTITY_ORDER: UserRole[] = ['resident', 'security', 'admin', 'technician']
+export const ENTITY_ORDER: UserRole[] = ['resident', 'security', 'admin', 'maintenance']
 
 export const ENTITY_PORTALS: Record<UserRole, EntityPortalConfig> = {
   resident: {
@@ -202,14 +202,14 @@ export const ENTITY_PORTALS: Record<UserRole, EntityPortalConfig> = {
     ringClass: 'focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15',
     pillActiveClass: 'bg-indigo-600 text-white shadow-sm',
   },
-  technician: {
-    role: 'technician',
-    slug: 'technician',
+  maintenance: {
+    role: 'maintenance',
+    slug: 'maintenance',
     slideNumber: '04',
-    path: '/login/technician',
-    shortLabel: 'Technician',
-    portalTitle: 'Technician Portal',
-    loginHeading: 'Technician Sign In',
+    path: '/login/maintenance',
+    shortLabel: 'Maintenance',
+    portalTitle: 'Maintenance Portal',
+    loginHeading: 'Maintenance Staff Sign In',
     heroEyebrow: 'FIELD SERVICE & REPAIRS',
     heroHeadline: 'Clear work orders from dispatch to fix.',
     tagline:
@@ -217,7 +217,7 @@ export const ENTITY_PORTALS: Record<UserRole, EntityPortalConfig> = {
     emailPlaceholder: 'tech1@nestly.local',
     allowSignup: false,
     provisionNote:
-      'Technician credentials are issued by facility administration. Contact an administrator for onboarding.',
+      'Maintenance staff are invited by an Admin and activated after email verification, profile completion, and Admin approval.',
     highlights: [
       'Assigned Work Orders Sorted by Priority & Unit',
       'One-Click Transitions: Assigned -> In Progress -> Resolved',
@@ -269,9 +269,12 @@ const PATH_TO_ROLE: Record<string, UserRole> = {
   '/admin': 'admin',
   '/login/admin': 'admin',
   '/admin/login': 'admin',
-  '/technician': 'technician',
-  '/login/technician': 'technician',
-  '/technician/login': 'technician',
+  '/maintenance': 'maintenance',
+  '/login/maintenance': 'maintenance',
+  '/maintenance/login': 'maintenance',
+  '/technician': 'maintenance',
+  '/login/technician': 'maintenance',
+  '/technician/login': 'maintenance',
 }
 
 export function parseEntityFromPath(pathname: string): UserRole | null {

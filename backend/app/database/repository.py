@@ -43,8 +43,15 @@ from app.database.mappers import (
     map_workflow_execution,
     map_workflow_step,
 )
-from app.database.supabase_client import create_server_supabase_client
-from app.schemas.auth import ApartmentRecord, ApartmentSummary, CurrentUserResponse, UserRole
+from app.database.supabase_client import create_server_supabase_client, _has_service_role_key
+from app.schemas.auth import (
+    AccountStatus,
+    ApartmentRecord,
+    ApartmentSummary,
+    CurrentUserResponse,
+    StaffInviteResponse,
+    UserRole,
+)
 from app.schemas.complaint import (
     ComplaintCategory,
     ComplaintPriority,
@@ -173,7 +180,11 @@ class DataRepository(Protocol):
     """Data access contract shared by Supabase and test repositories."""
 
     def get_user_profile(
-        self, user_id: str, email: str | None, access_token: str | None = None
+        self,
+        user_id: str,
+        email: str | None,
+        access_token: str | None = None,
+        email_verified: bool | None = None,
     ) -> CurrentUserResponse | None: ...
 
     def ensure_resident_profile(
@@ -183,6 +194,7 @@ class DataRepository(Protocol):
         display_name: str | None = None,
         avatar_url: str | None = None,
         access_token: str | None = None,
+        email_verified: bool = True,
     ) -> CurrentUserResponse | None: ...
 
     def update_user_profile(
@@ -192,6 +204,48 @@ class DataRepository(Protocol):
         display_name: str | None,
         phone: str | None,
         avatar_url: str | None = None,
+        skills: list[str] | None = None,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse | None: ...
+
+    def list_all_users(
+        self, access_token: str | None = None
+    ) -> list[CurrentUserResponse]: ...
+
+    def list_staff_invitations(
+        self, access_token: str | None = None
+    ) -> list[StaffInviteResponse]: ...
+
+    def create_staff_invitation(
+        self,
+        email: str,
+        role: UserRole,
+        invited_by: str,
+        display_name: str | None = None,
+        skills: list[str] | None = None,
+        redirect_url: str | None = None,
+        access_token: str | None = None,
+    ) -> StaffInviteResponse: ...
+
+    def revoke_staff_invitation(
+        self, invitation_id: str, access_token: str | None = None
+    ) -> bool: ...
+
+    def update_user_status(
+        self,
+        user_id: str,
+        new_status: AccountStatus,
+        reason: str | None,
+        reviewed_by: str,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse | None: ...
+
+    def update_user_role(
+        self,
+        user_id: str,
+        new_role: UserRole,
+        skills: list[str] | None,
+        reviewed_by: str,
         access_token: str | None = None,
     ) -> CurrentUserResponse | None: ...
 
@@ -1004,12 +1058,16 @@ class SupabaseRepository:
         user_id: str,
         email: str | None,
         access_token: str | None = None,
+        email_verified: bool | None = None,
     ) -> CurrentUserResponse | None:
         client = self._client(access_token)
         try:
             profile_res = (
                 client.table("profiles")
-                .select("id, role, display_name, phone, avatar_url, created_at")
+                .select(
+                    "id, email, role, status, email_verified, profile_completed, "
+                    "invited_role, status_reason, display_name, phone, avatar_url, created_at"
+                )
                 .eq("id", user_id)
                 .limit(1)
                 .execute()
@@ -1028,6 +1086,18 @@ class SupabaseRepository:
         if not rows:
             return None
         profile = rows[0]
+
+        if email_verified is True and profile.get("email_verified") is False:
+            try:
+                sync_updates: dict[str, Any] = {"email_verified": True}
+                if email and not profile.get("email"):
+                    sync_updates["email"] = email
+                client.table("profiles").update(sync_updates).eq("id", user_id).execute()
+                profile["email_verified"] = True
+                if email and not profile.get("email"):
+                    profile["email"] = email
+            except Exception:
+                pass
 
         now_iso = datetime.now(timezone.utc).isoformat()
         try:
@@ -1078,10 +1148,45 @@ class SupabaseRepository:
                 )
             )
 
+        resolved_role = UserRole(profile["role"])
+        skills: list[str] = []
+        if resolved_role == UserRole.MAINTENANCE:
+            try:
+                tech_res = (
+                    client.table("technicians")
+                    .select("skills")
+                    .eq("profile_id", user_id)
+                    .limit(1)
+                    .execute()
+                )
+                if tech_res.data:
+                    skills = list(tech_res.data[0].get("skills") or [])
+            except Exception:
+                skills = []
+
+        resolved_email = email or profile.get("email")
+        resolved_verified = (
+            bool(email_verified)
+            if email_verified is not None
+            else bool(profile.get("email_verified", True))
+        )
+        if email_verified is False and profile.get("email_verified") is True:
+            resolved_verified = True
+
         return CurrentUserResponse(
             id=str(profile["id"]),
-            email=email,
-            role=UserRole(profile["role"]),
+            email=resolved_email,
+            role=resolved_role,
+            status=AccountStatus(profile.get("status") or AccountStatus.ACTIVE.value),
+            email_verified=resolved_verified,
+            profile_completed=bool(profile.get("profile_completed", True)),
+            invited_role=(
+                UserRole(profile["invited_role"])
+                if profile.get("invited_role")
+                else None
+            ),
+            status_reason=profile.get("status_reason"),
+            skills=skills,
             display_name=profile["display_name"],
             phone=profile.get("phone"),
             avatar_url=profile.get("avatar_url"),
@@ -1096,20 +1201,65 @@ class SupabaseRepository:
         display_name: str | None = None,
         avatar_url: str | None = None,
         access_token: str | None = None,
+        email_verified: bool = True,
     ) -> CurrentUserResponse | None:
-        existing = self.get_user_profile(user_id, email, access_token)
+        existing = self.get_user_profile(
+            user_id, email, access_token, email_verified=email_verified
+        )
         if existing is not None:
             return existing
 
+        client = self._client(access_token)
+        invited_role: UserRole | None = None
+        invited_by: str | None = None
+        invite_id: str | None = None
+        invite_skills: list[str] = []
+        invite_name: str | None = None
+
+        if email and email.strip():
+            now_iso = datetime.now(timezone.utc).isoformat()
+            try:
+                inv_res = (
+                    client.table("staff_invitations")
+                    .select("id, invited_role, invited_by, display_name, skills, expires_at")
+                    .ilike("email", email.strip())
+                    .eq("status", "invited")
+                    .gt("expires_at", now_iso)
+                    .order("created_at", desc=True)
+                    .limit(1)
+                    .execute()
+                )
+                if inv_res.data:
+                    inv = inv_res.data[0]
+                    invite_id = str(inv["id"])
+                    invited_role = UserRole(inv["invited_role"])
+                    invited_by = str(inv["invited_by"]) if inv.get("invited_by") else None
+                    invite_skills = list(inv.get("skills") or [])
+                    invite_name = inv.get("display_name")
+            except Exception:
+                pass
+
         resolved_name = (
             (display_name or "").strip()[:100]
+            or (invite_name or "").strip()[:100]
             or (email.split("@")[0].strip()[:100] if email and "@" in email else "")
-            or "Nestly Resident"
+            or "Nestly User"
         )
-        client = self._client(access_token)
+        target_role = invited_role or UserRole.RESIDENT
+        target_status = (
+            AccountStatus.PENDING if invited_role is not None else AccountStatus.ACTIVE
+        )
+        profile_completed = invited_role is None
+
         row: dict[str, Any] = {
             "id": user_id,
-            "role": UserRole.RESIDENT.value,
+            "email": email,
+            "role": target_role.value,
+            "status": target_status.value,
+            "email_verified": bool(email_verified),
+            "profile_completed": profile_completed,
+            "invited_by": invited_by,
+            "invited_role": invited_role.value if invited_role else None,
             "display_name": resolved_name,
         }
         if avatar_url and avatar_url.strip():
@@ -1134,7 +1284,30 @@ class SupabaseRepository:
                 ignore_duplicates=True,
             ).execute()
 
-        return self.get_user_profile(user_id, email, access_token)
+        if invite_id:
+            try:
+                client.table("staff_invitations").update({"status": "registered"}).eq(
+                    "id", invite_id
+                ).execute()
+            except Exception:
+                pass
+            if target_role == UserRole.MAINTENANCE:
+                try:
+                    client.table("technicians").upsert(
+                        {
+                            "profile_id": user_id,
+                            "skills": invite_skills,
+                            "availability_status": "available",
+                            "active": False,
+                        },
+                        on_conflict="profile_id",
+                    ).execute()
+                except Exception:
+                    pass
+
+        return self.get_user_profile(
+            user_id, email, access_token, email_verified=email_verified
+        )
 
     def update_user_profile(
         self,
@@ -1143,8 +1316,14 @@ class SupabaseRepository:
         display_name: str | None,
         phone: str | None,
         avatar_url: str | None = None,
+        skills: list[str] | None = None,
         access_token: str | None = None,
     ) -> CurrentUserResponse | None:
+        current = self.get_user_profile(user_id, email, access_token)
+        if current is None:
+            return None
+
+        client = self._client(access_token)
         updates: dict[str, Any] = {}
         if display_name is not None:
             updates["display_name"] = display_name.strip()
@@ -1152,11 +1331,336 @@ class SupabaseRepository:
             updates["phone"] = phone.strip() or None
         if avatar_url is not None:
             updates["avatar_url"] = avatar_url.strip() or None
+
+        final_name = str(updates.get("display_name", current.display_name)).strip()
+        final_phone = (
+            updates["phone"] if "phone" in updates else current.phone
+        )
+        if len(final_name) >= 2 and bool((final_phone or "").strip()):
+            updates["profile_completed"] = True
+
         if updates:
-            self._client(access_token).table("profiles").update(updates).eq(
-                "id", user_id
+            try:
+                client.table("profiles").update(updates).eq("id", user_id).execute()
+            except Exception as exc:
+                if "42703" not in str(exc) and "does not exist" not in str(exc):
+                    raise
+                updates.pop("profile_completed", None)
+                if updates:
+                    client.table("profiles").update(updates).eq("id", user_id).execute()
+
+        if current.role == UserRole.MAINTENANCE and skills is not None:
+            clean_skills = [s.strip().lower() for s in skills if s.strip()]
+            client.table("technicians").upsert(
+                {
+                    "profile_id": user_id,
+                    "skills": clean_skills,
+                    "availability_status": "available",
+                    "active": current.status == AccountStatus.ACTIVE,
+                },
+                on_conflict="profile_id",
             ).execute()
+
         return self.get_user_profile(user_id, email, access_token)
+
+    def _map_profile_list(
+        self, client: Any, rows: list[dict[str, Any]]
+    ) -> list[CurrentUserResponse]:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        ra_res = (
+            client.table("resident_apartments")
+            .select(
+                "resident_id, relationship, active_from, active_to, apartments(id, block, unit_number, floor_number, status)"
+            )
+            .lte("active_from", now_iso)
+            .execute()
+        )
+        apts_by_user: dict[str, list[ApartmentSummary]] = {}
+        for membership in ra_res.data or []:
+            active_to = membership.get("active_to")
+            if active_to and str(active_to) <= now_iso:
+                continue
+            apt = membership.get("apartments")
+            if isinstance(apt, list):
+                apt = apt[0] if apt else None
+            if not apt:
+                continue
+            rid = str(membership["resident_id"])
+            apts_by_user.setdefault(rid, []).append(
+                ApartmentSummary(
+                    id=str(apt["id"]),
+                    block=apt["block"],
+                    unit_number=apt["unit_number"],
+                    floor_number=(
+                        int(apt["floor_number"])
+                        if apt.get("floor_number") is not None
+                        else None
+                    ),
+                    status=apt["status"],
+                    relationship=membership["relationship"],
+                )
+            )
+
+        skills_by_profile: dict[str, list[str]] = {}
+        try:
+            tech_res = client.table("technicians").select("profile_id, skills").execute()
+            for tr in tech_res.data or []:
+                skills_by_profile[str(tr["profile_id"])] = list(tr.get("skills") or [])
+        except Exception:
+            pass
+
+        return [
+            CurrentUserResponse(
+                id=str(row["id"]),
+                email=row.get("email"),
+                role=UserRole(row["role"]),
+                status=AccountStatus(row.get("status") or AccountStatus.ACTIVE.value),
+                email_verified=bool(row.get("email_verified", True)),
+                profile_completed=bool(row.get("profile_completed", True)),
+                invited_role=(
+                    UserRole(row["invited_role"])
+                    if row.get("invited_role")
+                    else None
+                ),
+                status_reason=row.get("status_reason"),
+                skills=skills_by_profile.get(str(row["id"]), []),
+                display_name=row["display_name"],
+                phone=row.get("phone"),
+                avatar_url=row.get("avatar_url"),
+                created_at=row["created_at"],
+                apartments=apts_by_user.get(str(row["id"]), []),
+            )
+            for row in rows
+        ]
+
+    def list_all_users(
+        self, access_token: str | None = None
+    ) -> list[CurrentUserResponse]:
+        client = self._client(access_token)
+        res = (
+            client.table("profiles")
+            .select(
+                "id, email, role, status, email_verified, profile_completed, "
+                "invited_role, status_reason, display_name, phone, avatar_url, created_at"
+            )
+            .order("created_at", desc=True)
+            .execute()
+        )
+        return self._map_profile_list(client, res.data or [])
+
+    def list_staff_invitations(
+        self, access_token: str | None = None
+    ) -> list[StaffInviteResponse]:
+        client = self._client(access_token)
+        res = (
+            client.table("staff_invitations")
+            .select(
+                "id, email, invited_role, display_name, skills, invited_by, status, expires_at, created_at"
+            )
+            .order("created_at", desc=True)
+            .execute()
+        )
+        return [
+            StaffInviteResponse(
+                id=str(row["id"]),
+                email=row["email"],
+                invited_role=UserRole(row["invited_role"]),
+                display_name=row.get("display_name"),
+                skills=list(row.get("skills") or []),
+                invited_by=str(row["invited_by"]) if row.get("invited_by") else None,
+                status=row["status"],
+                email_sent=False,
+                expires_at=row["expires_at"],
+                created_at=row["created_at"],
+            )
+            for row in (res.data or [])
+        ]
+
+    def create_staff_invitation(
+        self,
+        email: str,
+        role: UserRole,
+        invited_by: str,
+        display_name: str | None = None,
+        skills: list[str] | None = None,
+        redirect_url: str | None = None,
+        access_token: str | None = None,
+    ) -> StaffInviteResponse:
+        normalized_email = email.strip().lower()
+        client = self._client(access_token)
+        existing_prof = (
+            client.table("profiles")
+            .select("id")
+            .ilike("email", normalized_email)
+            .limit(1)
+            .execute()
+        )
+        if existing_prof.data:
+            raise ApiError(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists. Update their role or status in the Users table.",
+                error_code="USER_ALREADY_EXISTS",
+            )
+
+        clean_skills = [s.strip().lower() for s in (skills or []) if s.strip()]
+        # Revoke any previous open invite for the same email
+        client.table("staff_invitations").update({"status": "revoked"}).ilike(
+            "email", normalized_email
+        ).eq("status", "invited").execute()
+
+        inv_res = (
+            client.table("staff_invitations")
+            .insert(
+                {
+                    "email": normalized_email,
+                    "invited_role": role.value,
+                    "display_name": display_name.strip() if display_name else None,
+                    "skills": clean_skills,
+                    "invited_by": invited_by,
+                    "status": "invited",
+                }
+            )
+            .execute()
+        )
+        row = (inv_res.data or [])[0]
+
+        email_sent = False
+        note: str | None = None
+        if _has_service_role_key(self._settings):
+            target_redirect = (
+                (redirect_url or "").strip()
+                or (
+                    self._settings.cors_origin_list[0]
+                    if self._settings.cors_origin_list
+                    else "http://localhost:5173"
+                )
+            )
+            try:
+                client.auth.admin.invite_user_by_email(
+                    normalized_email,
+                    {
+                        "redirect_to": target_redirect,
+                        "data": {
+                            "invited_role": role.value,
+                            "display_name": (display_name or normalized_email.split("@")[0]).strip(),
+                        },
+                    },
+                )
+                email_sent = True
+                note = "Supabase invite email dispatched. Staff member can accept, complete profile, and await approval."
+            except Exception as exc:
+                note = (
+                    f"Invitation recorded ({role.value}), but Supabase email dispatch was skipped: {exc}. "
+                    "The invited staff member can register on the login page with this exact email and verify their email."
+                )
+        else:
+            note = "Invitation recorded. Staff member can register on the login page with this exact email."
+
+        return StaffInviteResponse(
+            id=str(row["id"]),
+            email=row["email"],
+            invited_role=UserRole(row["invited_role"]),
+            display_name=row.get("display_name"),
+            skills=list(row.get("skills") or []),
+            invited_by=str(row["invited_by"]) if row.get("invited_by") else None,
+            status=row["status"],
+            email_sent=email_sent,
+            note=note,
+            expires_at=row["expires_at"],
+            created_at=row["created_at"],
+        )
+
+    def revoke_staff_invitation(
+        self, invitation_id: str, access_token: str | None = None
+    ) -> bool:
+        client = self._client(access_token)
+        res = (
+            client.table("staff_invitations")
+            .update({"status": "revoked"})
+            .eq("id", invitation_id)
+            .execute()
+        )
+        return bool(res.data)
+
+    def update_user_status(
+        self,
+        user_id: str,
+        new_status: AccountStatus,
+        reason: str | None,
+        reviewed_by: str,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse | None:
+        client = self._client(access_token)
+        existing = self.get_user_profile(user_id, None, access_token)
+        if existing is None:
+            return None
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        client.table("profiles").update(
+            {
+                "status": new_status.value,
+                "status_reason": reason.strip() if reason and reason.strip() else None,
+                "reviewed_by": reviewed_by,
+                "reviewed_at": now_iso,
+            }
+        ).eq("id", user_id).execute()
+
+        if existing.role == UserRole.MAINTENANCE:
+            client.table("technicians").upsert(
+                {
+                    "profile_id": user_id,
+                    "skills": existing.skills,
+                    "availability_status": "available",
+                    "active": new_status == AccountStatus.ACTIVE,
+                },
+                on_conflict="profile_id",
+            ).execute()
+
+        return self.get_user_profile(user_id, existing.email, access_token)
+
+    def update_user_role(
+        self,
+        user_id: str,
+        new_role: UserRole,
+        skills: list[str] | None,
+        reviewed_by: str,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse | None:
+        client = self._client(access_token)
+        existing = self.get_user_profile(user_id, None, access_token)
+        if existing is None:
+            return None
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        client.table("profiles").update(
+            {
+                "role": new_role.value,
+                "reviewed_by": reviewed_by,
+                "reviewed_at": now_iso,
+            }
+        ).eq("id", user_id).execute()
+
+        if new_role == UserRole.MAINTENANCE:
+            clean_skills = (
+                [s.strip().lower() for s in skills if s.strip()]
+                if skills is not None
+                else existing.skills
+            )
+            client.table("technicians").upsert(
+                {
+                    "profile_id": user_id,
+                    "skills": clean_skills,
+                    "availability_status": "available",
+                    "active": existing.status == AccountStatus.ACTIVE,
+                },
+                on_conflict="profile_id",
+            ).execute()
+        elif existing.role == UserRole.MAINTENANCE:
+            client.table("technicians").update({"active": False}).eq(
+                "profile_id", user_id
+            ).execute()
+
+        return self.get_user_profile(user_id, existing.email, access_token)
 
     def list_apartments(
         self, resident_id: str | None = None, access_token: str | None = None

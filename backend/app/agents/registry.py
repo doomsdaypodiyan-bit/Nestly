@@ -1081,7 +1081,7 @@ class ToolRegistry:
 
     def _notify_resident(self, args, actor, settings, repo, access_token) -> ToolResult:
         recipient_id = str(args.get("recipient_id") or actor.id)
-        if recipient_id != actor.id and actor.role.value not in ("admin", "security", "technician"):
+        if recipient_id != actor.id and actor.role.value not in ("admin", "security", "maintenance"):
             return ToolResult(
                 success=False,
                 error_code="FORBIDDEN_ROLE",

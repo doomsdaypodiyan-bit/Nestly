@@ -2,15 +2,20 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
   Activity,
   AlertCircle,
+  Ban,
   Bot,
   Building2,
   CheckCircle2,
   Clock,
+  Mail,
   Play,
   Power,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Trash2,
+  UserCheck,
+  UserPlus,
   Users,
   Workflow,
   XCircle,
@@ -20,17 +25,24 @@ import {
   assignResidentApartment,
   cancelWorkflowExecution,
   decideApproval,
+  fetchAdminUsers,
   fetchAiControlDashboard,
   fetchApartments,
-  fetchResidents,
+  inviteStaffMember,
   retryWorkflowExecution,
+  revokeStaffInvitation,
   toggleAiAgent,
   triggerWorkflow,
+  updateAdminUserRole,
+  updateAdminUserStatus,
 } from '../lib/api'
 import type {
   AIControlCenterDashboard,
+  AccountStatus,
   ApartmentRecord,
   CurrentUser,
+  StaffInvitation,
+  UserRole,
 } from '../types/nestly'
 
 interface AIControlCenterPanelProps {
@@ -58,18 +70,24 @@ function statusPill(st: string): string {
   switch (st) {
     case 'completed':
     case 'approved':
+    case 'active':
+    case 'registered':
       return 'border-emerald-200 bg-emerald-50 text-emerald-700'
     case 'waiting_approval':
     case 'pending_approval':
     case 'pending':
+    case 'invited':
       return 'border-amber-200 bg-amber-50 text-amber-800'
     case 'failed':
     case 'rejected':
     case 'blocked':
+    case 'suspended':
+    case 'revoked':
       return 'border-rose-200 bg-rose-50 text-rose-700'
     case 'running':
     case 'queued':
       return 'border-sky-200 bg-sky-50 text-sky-700'
+    case 'deactivated':
     default:
       return 'border-slate-200 bg-slate-100 text-slate-600'
   }
@@ -92,23 +110,38 @@ export function AIControlCenterPanel({
   const [trigEntityId, setTrigEntityId] = useState<string>('demo-entity-001')
   const [trigFail, setTrigFail] = useState(false)
   const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({})
-  const [residents, setResidents] = useState<CurrentUser[]>([])
+  const [adminUsers, setAdminUsers] = useState<CurrentUser[]>([])
+  const [invitations, setInvitations] = useState<StaffInvitation[]>([])
   const [allApartments, setAllApartments] = useState<ApartmentRecord[]>([])
   const [assignResidentId, setAssignResidentId] = useState('')
   const [assignApartmentId, setAssignApartmentId] = useState('')
   const [assignRel, setAssignRel] = useState<'owner' | 'tenant' | 'family'>('owner')
 
+  // Staff invite & user directory controls
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteRole, setInviteRole] = useState<'security' | 'maintenance'>('security')
+  const [inviteDisplayName, setInviteDisplayName] = useState('')
+  const [inviteSkills, setInviteSkills] = useState('plumbing, electrical')
+  const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | AccountStatus>('all')
+  const [roleDrafts, setRoleDrafts] = useState<Record<string, UserRole>>({})
+
   const loadDashboard = useCallback(async () => {
     setLoading(true)
     try {
-      const [res, resList, aptList] = await Promise.all([
+      const [res, directory, aptList] = await Promise.all([
         fetchAiControlDashboard(accessToken),
-        fetchResidents(accessToken).catch(() => [] as CurrentUser[]),
+        fetchAdminUsers(accessToken).catch(() => ({
+          users: [] as CurrentUser[],
+          invitations: [] as StaffInvitation[],
+        })),
         fetchApartments(accessToken).catch(() => [] as ApartmentRecord[]),
       ])
       setData(res)
-      setResidents(resList)
+      setAdminUsers(directory.users)
+      setInvitations(directory.invitations)
       setAllApartments(aptList)
+      const resList = directory.users.filter((u) => u.role === 'resident')
       if (!assignResidentId && resList[0]) {
         const unlinked = resList.find((r) => r.apartments.length === 0) ?? resList[0]
         setAssignResidentId(unlinked.id)
@@ -259,6 +292,114 @@ export function AIControlCenterPanel({
     }
   }
 
+  async function handleInviteStaff(e: FormEvent) {
+    e.preventDefault()
+    if (!inviteEmail.trim()) return
+    setBusyKey('invite-staff')
+    setBanner(null)
+    try {
+      const skillsList =
+        inviteRole === 'maintenance'
+          ? inviteSkills
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : []
+      const created = await inviteStaffMember(accessToken, {
+        email: inviteEmail.trim(),
+        role: inviteRole,
+        display_name: inviteDisplayName.trim() || undefined,
+        skills: skillsList,
+        redirect_url: window.location.origin,
+      })
+      setBanner({
+        kind: 'ok',
+        text: created.email_sent
+          ? `Invitation email sent to ${created.email} (${created.invited_role}).`
+          : `Invitation recorded for ${created.email} (${created.invited_role}). ${created.note ?? 'They can sign up or sign in with Google using this email.'}`,
+      })
+      setInviteEmail('')
+      setInviteDisplayName('')
+      await loadDashboard()
+    } catch (err) {
+      setBanner({
+        kind: 'err',
+        text: err instanceof ApiClientError ? err.message : 'Failed to invite staff member.',
+      })
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  async function handleRevokeInvitation(invitationId: string) {
+    setBusyKey(`revoke-${invitationId}`)
+    setBanner(null)
+    try {
+      await revokeStaffInvitation(accessToken, invitationId)
+      setBanner({ kind: 'ok', text: 'Staff invitation revoked.' })
+      await loadDashboard()
+    } catch (err) {
+      setBanner({
+        kind: 'err',
+        text: err instanceof ApiClientError ? err.message : 'Failed to revoke invitation.',
+      })
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  async function handleStatusAction(
+    targetUser: CurrentUser,
+    nextStatus: AccountStatus,
+  ) {
+    setBusyKey(`status-${targetUser.id}`)
+    setBanner(null)
+    try {
+      const updated = await updateAdminUserStatus(accessToken, targetUser.id, {
+        status: nextStatus,
+      })
+      setBanner({
+        kind: 'ok',
+        text: `${updated.display_name} status updated to '${updated.status}'.`,
+      })
+      await loadDashboard()
+      onRefreshParent()
+    } catch (err) {
+      setBanner({
+        kind: 'err',
+        text: err instanceof ApiClientError ? err.message : 'Status update failed.',
+      })
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  async function handleRoleChange(targetUser: CurrentUser) {
+    const nextRole = roleDrafts[targetUser.id] ?? targetUser.role
+    if (nextRole === targetUser.role) return
+    setBusyKey(`role-${targetUser.id}`)
+    setBanner(null)
+    try {
+      const updated = await updateAdminUserRole(accessToken, targetUser.id, {
+        role: nextRole,
+        skills: nextRole === 'maintenance' ? targetUser.skills : undefined,
+      })
+      setBanner({
+        kind: 'ok',
+        text: `${updated.display_name} role updated to '${updated.role}'.`,
+      })
+      await loadDashboard()
+      onRefreshParent()
+    } catch (err) {
+      setBanner({
+        kind: 'err',
+        text: err instanceof ApiClientError ? err.message : 'Role update failed.',
+      })
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
   if (user.role !== 'admin') {
     return (
       <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-xs text-rose-800">
@@ -269,6 +410,13 @@ export function AIControlCenterPanel({
 
   const pendingApprovals = (data?.approvals ?? []).filter((a) => a.status === 'pending')
   const historyApprovals = (data?.approvals ?? []).filter((a) => a.status !== 'pending')
+  const residents = adminUsers.filter((u) => u.role === 'resident')
+  const pendingStaffCount = adminUsers.filter((u) => u.status === 'pending').length
+  const filteredUsers = adminUsers.filter((u) => {
+    if (roleFilter !== 'all' && u.role !== roleFilter) return false
+    if (statusFilter !== 'all' && u.status !== statusFilter) return false
+    return true
+  })
 
   return (
     <div className="space-y-6">
@@ -358,7 +506,7 @@ export function AIControlCenterPanel({
               },
               {
                 id: 'residents',
-                label: `Resident Units (${residents.length})`,
+                label: `User Management (${adminUsers.length}${pendingStaffCount > 0 ? ` · ${pendingStaffCount} pending` : ''})`,
                 icon: Users,
               },
             ] as const
@@ -777,10 +925,372 @@ export function AIControlCenterPanel({
         </div>
       )}
 
-      {/* VIEW 5: RESIDENT UNIT ASSIGNMENT */}
+      {/* VIEW 5: USER MANAGEMENT, STAFF INVITATIONS & UNIT ASSIGNMENT */}
       {view === 'residents' && (
         <div className="space-y-6">
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+          {/* Invite Security / Maintenance Staff */}
+          <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <UserPlus className="h-4 w-4 text-indigo-600" />
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Invite Security or Maintenance Staff
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Invited staff must verify their email, complete their profile, and receive Admin
+                    approval before activation.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <form onSubmit={handleInviteStaff} className="grid gap-3 sm:grid-cols-5">
+              <input
+                type="email"
+                required
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="staff@nestly.app"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+              />
+              <select
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as 'security' | 'maintenance')}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+              >
+                <option value="security">Security</option>
+                <option value="maintenance">Maintenance</option>
+              </select>
+              <input
+                type="text"
+                value={inviteDisplayName}
+                onChange={(e) => setInviteDisplayName(e.target.value)}
+                placeholder="Full name (optional)"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+              />
+              <input
+                type="text"
+                value={inviteSkills}
+                onChange={(e) => setInviteSkills(e.target.value)}
+                disabled={inviteRole !== 'maintenance'}
+                placeholder="Skills: plumbing, electrical"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 disabled:bg-slate-50 disabled:text-slate-400"
+              />
+              <button
+                type="submit"
+                disabled={busyKey === 'invite-staff' || !inviteEmail.trim()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Mail className="h-3.5 w-3.5" />
+                {busyKey === 'invite-staff' ? 'Sending...' : 'Send Staff Invite'}
+              </button>
+            </form>
+
+            {invitations.length > 0 && (
+              <div className="border-t border-slate-100 pt-4">
+                <h4 className="mb-2 text-xs font-semibold text-slate-700">
+                  Staff Invitations ({invitations.length})
+                </h4>
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <tr>
+                        <th className="px-3 py-2">Email</th>
+                        <th className="px-3 py-2">Invited Role</th>
+                        <th className="px-3 py-2">Name / Skills</th>
+                        <th className="px-3 py-2">Status</th>
+                        <th className="px-3 py-2">Invited</th>
+                        <th className="px-3 py-2 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {invitations.map((inv) => (
+                        <tr key={inv.id}>
+                          <td className="px-3 py-2 font-medium text-slate-900">{inv.email}</td>
+                          <td className="px-3 py-2 capitalize text-slate-700">
+                            {inv.invited_role}
+                          </td>
+                          <td className="px-3 py-2 text-slate-500">
+                            {inv.display_name || '—'}
+                            {inv.skills.length > 0 ? ` · ${inv.skills.join(', ')}` : ''}
+                          </td>
+                          <td className="px-3 py-2">
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${statusPill(inv.status)}`}
+                            >
+                              {inv.status}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-slate-500">
+                            {new Date(inv.created_at).toLocaleDateString()}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            {inv.status === 'invited' && (
+                              <button
+                                type="button"
+                                disabled={busyKey === `revoke-${inv.id}`}
+                                onClick={() => void handleRevokeInvitation(inv.id)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Revoke
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* All Users Directory & Role / Status Controls */}
+          <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-slate-700" />
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Community Accounts &amp; Staff Approvals ({filteredUsers.length})
+                </h3>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Filter by role"
+                  value={roleFilter}
+                  onChange={(e) => setRoleFilter(e.target.value as 'all' | UserRole)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700"
+                >
+                  <option value="all">All Roles</option>
+                  <option value="resident">Resident</option>
+                  <option value="security">Security</option>
+                  <option value="maintenance">Maintenance</option>
+                  <option value="admin">Admin</option>
+                </select>
+                <select
+                  aria-label="Filter by status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as 'all' | AccountStatus)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="active">Active</option>
+                  <option value="rejected">Rejected</option>
+                  <option value="suspended">Suspended</option>
+                  <option value="deactivated">Deactivated</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3">User</th>
+                    <th className="px-4 py-3">Onboarding</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Role Assignment</th>
+                    <th className="px-4 py-3">Details</th>
+                    <th className="px-4 py-3 text-right">Lifecycle Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredUsers.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                        No users match the selected filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredUsers.map((u) => {
+                      const isSelf = u.id === user.id
+                      const draftRole = roleDrafts[u.id] ?? u.role
+                      const canApprove =
+                        u.status === 'pending' &&
+                        (u.role === 'resident' || (u.email_verified && u.profile_completed))
+                      return (
+                        <tr key={u.id}>
+                          <td className="px-4 py-3">
+                            <p className="font-semibold text-slate-900">
+                              {u.display_name}
+                              {isSelf && (
+                                <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                  You
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[11px] text-slate-500">{u.email || u.id}</p>
+                            {u.phone && <p className="text-[11px] text-slate-400">{u.phone}</p>}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex flex-col gap-1">
+                              <span
+                                className={`inline-flex w-fit items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                  u.email_verified
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                    : 'border-amber-200 bg-amber-50 text-amber-800'
+                                }`}
+                              >
+                                {u.email_verified ? 'Email verified' : 'Email unverified'}
+                              </span>
+                              <span
+                                className={`inline-flex w-fit items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                  u.profile_completed
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                    : 'border-amber-200 bg-amber-50 text-amber-800'
+                                }`}
+                              >
+                                {u.profile_completed ? 'Profile ready' : 'Profile incomplete'}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase ${statusPill(u.status)}`}
+                            >
+                              {u.status}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-1.5">
+                              <select
+                                aria-label={`Role for ${u.display_name}`}
+                                disabled={isSelf || busyKey === `role-${u.id}`}
+                                value={draftRole}
+                                onChange={(e) =>
+                                  setRoleDrafts((prev) => ({
+                                    ...prev,
+                                    [u.id]: e.target.value as UserRole,
+                                  }))
+                                }
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800 disabled:bg-slate-50"
+                              >
+                                <option value="resident">Resident</option>
+                                <option value="security">Security</option>
+                                <option value="maintenance">Maintenance</option>
+                                <option value="admin">Admin</option>
+                              </select>
+                              {draftRole !== u.role && !isSelf && (
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `role-${u.id}`}
+                                  onClick={() => void handleRoleChange(u)}
+                                  className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                                >
+                                  Save
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            {u.role === 'resident' ? (
+                              u.apartments.length === 0 ? (
+                                <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  No unit linked
+                                </span>
+                              ) : (
+                                <div className="flex flex-wrap gap-1">
+                                  {u.apartments.map((apt) => (
+                                    <span
+                                      key={apt.id}
+                                      className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
+                                    >
+                                      Block {apt.block} · {apt.unit_number} ({apt.relationship})
+                                    </span>
+                                  ))}
+                                </div>
+                              )
+                            ) : u.skills.length > 0 ? (
+                              <span className="text-[11px] text-slate-600">
+                                Skills: {u.skills.join(', ')}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">
+                                Joined {new Date(u.created_at).toLocaleDateString()}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {isSelf ? (
+                              <span className="text-[11px] text-slate-400">Current Admin</span>
+                            ) : (
+                              <div className="flex flex-wrap justify-end gap-1.5">
+                                {u.status === 'pending' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={!canApprove || busyKey === `status-${u.id}`}
+                                      title={
+                                        canApprove
+                                          ? 'Approve staff onboarding and activate account'
+                                          : 'User must verify email and complete profile before approval'
+                                      }
+                                      onClick={() => void handleStatusAction(u, 'active')}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
+                                    >
+                                      <UserCheck className="h-3 w-3" />
+                                      Approve
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busyKey === `status-${u.id}`}
+                                      onClick={() => void handleStatusAction(u, 'rejected')}
+                                      className="rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                                    >
+                                      Reject
+                                    </button>
+                                  </>
+                                )}
+                                {u.status === 'active' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={busyKey === `status-${u.id}`}
+                                      onClick={() => void handleStatusAction(u, 'suspended')}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-amber-200 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-50 disabled:opacity-50"
+                                    >
+                                      <Ban className="h-3 w-3" />
+                                      Suspend
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busyKey === `status-${u.id}`}
+                                      onClick={() => void handleStatusAction(u, 'deactivated')}
+                                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                    >
+                                      Deactivate
+                                    </button>
+                                  </>
+                                )}
+                                {(u.status === 'suspended' ||
+                                  u.status === 'deactivated' ||
+                                  u.status === 'rejected') && (
+                                  <button
+                                    type="button"
+                                    disabled={busyKey === `status-${u.id}`}
+                                    onClick={() => void handleStatusAction(u, 'active')}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                                  >
+                                    <UserCheck className="h-3 w-3" />
+                                    Reactivate
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Preserve Resident Apartment Unit Assignment */}
+          <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="flex items-center gap-2">
               <Building2 className="h-4 w-4 text-indigo-600" />
               <h3 className="text-sm font-semibold text-slate-900">
@@ -830,48 +1340,6 @@ export function AIControlCenterPanel({
               </button>
             </form>
           </section>
-
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">Resident</th>
-                  <th className="px-4 py-3">Phone</th>
-                  <th className="px-4 py-3">Linked Apartments</th>
-                  <th className="px-4 py-3">Joined</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {residents.map((r) => (
-                  <tr key={r.id}>
-                    <td className="px-4 py-3 font-medium text-slate-900">{r.display_name}</td>
-                    <td className="px-4 py-3 text-slate-500">{r.phone || '—'}</td>
-                    <td className="px-4 py-3">
-                      {r.apartments.length === 0 ? (
-                        <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                          Unassigned
-                        </span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                          {r.apartments.map((apt) => (
-                            <span
-                              key={apt.id}
-                              className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
-                            >
-                              Block {apt.block} · {apt.unit_number} ({apt.relationship})
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-slate-500">
-                      {new Date(r.created_at).toLocaleDateString()}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         </div>
       )}
     </div>

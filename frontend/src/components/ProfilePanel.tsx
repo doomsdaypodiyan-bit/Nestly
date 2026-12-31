@@ -47,12 +47,14 @@ export function ProfilePanel({
   const [displayName, setDisplayName] = useState(user.display_name)
   const [phone, setPhone] = useState(user.phone ?? '')
   const [avatarUrl, setAvatarUrl] = useState(user.avatar_url ?? '')
+  const [skillsInput, setSkillsInput] = useState(user.skills.join(', '))
 
   useEffect(() => {
     setDisplayName(user.display_name)
     setPhone(user.phone ?? '')
     setAvatarUrl(user.avatar_url ?? '')
-  }, [user.id, user.display_name, user.phone, user.avatar_url])
+    setSkillsInput(user.skills.join(', '))
+  }, [user.id, user.display_name, user.phone, user.avatar_url, user.skills])
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null)
 
@@ -89,10 +91,18 @@ export function ProfilePanel({
     }
     setSaving(true)
     try {
+      const skills =
+        user.role === 'maintenance'
+          ? skillsInput
+              .split(',')
+              .map((s) => s.trim().toLowerCase())
+              .filter(Boolean)
+          : undefined
       const updated = await updateProfile(accessToken, {
         display_name: displayName.trim(),
         phone: phone.trim(),
         avatar_url: avatarUrl.trim(),
+        skills,
       })
       onUpdated(updated)
       setFeedback({ type: 'ok', msg: 'Profile details saved to your Supabase record.' })
@@ -265,9 +275,25 @@ export function ProfilePanel({
               />
             </div>
 
+            {user.role === 'maintenance' && (
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Maintenance Skills (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={skillsInput}
+                  onChange={(e) => setSkillsInput(e.target.value)}
+                  placeholder="plumbing, electrical, hvac"
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
             <div className="flex items-center justify-between sm:col-span-2">
               <span className="text-[11px] text-slate-500">
-                Role (<strong className="capitalize">{user.role}</strong>) is server-verified.
+                Role (<strong className="capitalize">{user.role}</strong> ·{' '}
+                <strong className="capitalize">{user.status}</strong>) is server-verified.
               </span>
               <button
                 type="submit"

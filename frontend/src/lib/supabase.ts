@@ -24,7 +24,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
   : null
 
 const OAUTH_ENTITY_STORAGE_KEY = 'nestly_oauth_entity'
-const VALID_ROLES: UserRole[] = ['resident', 'security', 'admin', 'technician']
+const VALID_ROLES: UserRole[] = ['resident', 'security', 'admin', 'maintenance']
 
 export interface OAuthCallbackInfo {
   isCallbackPath: boolean
@@ -61,6 +61,9 @@ export function consumePendingOAuthEntity(): UserRole | null {
   try {
     const raw = window.sessionStorage.getItem(OAUTH_ENTITY_STORAGE_KEY)
     window.sessionStorage.removeItem(OAUTH_ENTITY_STORAGE_KEY)
+    if (raw === 'technician') {
+      return 'maintenance'
+    }
     if (raw && VALID_ROLES.includes(raw as UserRole)) {
       return raw as UserRole
     }

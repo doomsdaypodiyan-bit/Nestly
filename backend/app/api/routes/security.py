@@ -5,7 +5,7 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import get_current_user, get_identity, get_repository
+from app.api.deps import get_active_user, get_identity, get_repository
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse
@@ -32,7 +32,7 @@ router = APIRouter(prefix="/api/security", tags=["Security Operations"])
     summary="Get live security gate dashboard metrics and recent activities",
 )
 def read_security_dashboard(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> SecurityDashboardSummary:
@@ -49,7 +49,7 @@ def read_security_dashboard(
     summary="List gate deliveries (unit-scoped for residents, all for security/admin)",
 )
 def list_deliveries(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[DeliveryResponse]:
@@ -68,7 +68,7 @@ def list_deliveries(
 )
 def create_delivery(
     payload: DeliveryCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> DeliveryResponse:
@@ -91,7 +91,7 @@ def create_delivery(
 def update_delivery_status(
     delivery_id: UUID,
     payload: DeliveryStatusUpdate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> DeliveryResponse:
@@ -112,7 +112,7 @@ def update_delivery_status(
     summary="List security alerts and incident history (security and admin only)",
 )
 def list_security_alerts(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[SecurityAlertResponse]:
@@ -131,7 +131,7 @@ def list_security_alerts(
 )
 def create_security_alert(
     payload: SecurityAlertCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> SecurityAlertResponse:
@@ -154,7 +154,7 @@ def create_security_alert(
 def update_security_alert_status(
     alert_id: UUID,
     payload: SecurityAlertStatusUpdate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> SecurityAlertResponse:
@@ -175,7 +175,7 @@ def update_security_alert_status(
     summary="Generate daily visitor activity report (security and admin only)",
 )
 def get_daily_visitor_report(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     target_date: date = Query(default_factory=date.today, alias="date"),

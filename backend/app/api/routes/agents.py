@@ -9,7 +9,7 @@ from app.agents.orchestrator import (
     compute_agent_metrics,
     get_execution_traces,
 )
-from app.api.deps import get_current_user, get_identity, get_repository
+from app.api.deps import get_active_user, get_identity, get_repository
 from app.core.config import Settings, get_settings
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
@@ -37,7 +37,7 @@ router = APIRouter(prefix="/api/agent", tags=["Agent Orchestrator"])
 )
 def execute_agent_workflow(
     payload: AgentExecuteRequest,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     settings: Annotated[Settings, Depends(get_settings)],
     repo: Annotated[DataRepository, Depends(get_repository)],
@@ -60,7 +60,7 @@ def execute_agent_workflow(
     summary="List recent agent execution logs permitted for the signed-in user",
 )
 def list_agent_executions(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[AgentExecutionSummary]:
@@ -84,7 +84,7 @@ def list_agent_executions(
 )
 def get_agent_execution(
     execution_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[AgentExecutionSummary]:
@@ -104,7 +104,7 @@ def get_agent_execution(
     summary="Compute evaluation metrics from persisted agent execution logs (admin only)",
 )
 def get_agent_metrics(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> AgentMetricsResponse:

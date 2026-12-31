@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends
 
-from app.api.deps import get_current_user, get_identity, get_repository
+from app.api.deps import get_active_user, get_identity, get_repository
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse
@@ -28,7 +28,7 @@ router = APIRouter(prefix="/api", tags=["Notifications & Audit"])
     summary="List notifications for the signed-in user",
 )
 def list_notifications(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> NotificationListResponse:
@@ -46,7 +46,7 @@ def list_notifications(
     summary="Mark all unread notifications as read",
 )
 def mark_all_notifications_read(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> dict[str, int]:
@@ -66,7 +66,7 @@ def mark_all_notifications_read(
 )
 def mark_notification_read(
     notification_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> NotificationResponse:
@@ -86,7 +86,7 @@ def mark_notification_read(
     summary="Get notification delivery preferences",
 )
 def get_notification_preferences(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> NotificationPreferenceResponse:
@@ -106,7 +106,7 @@ def get_notification_preferences(
 )
 def update_notification_preferences(
     payload: NotificationPreferenceUpdate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> NotificationPreferenceResponse:
@@ -126,7 +126,7 @@ def update_notification_preferences(
     summary="List community audit logs (admin only)",
 )
 def list_audit_logs(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[AuditLogResponse]:

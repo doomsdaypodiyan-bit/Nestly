@@ -69,7 +69,7 @@ const AGENT_PROMPT_LIBRARY: Record<string, AgentQuickPrompts> = {
         'Find eligible plumber technicians',
         'Assign technician to latest complaint',
       ],
-      technician: [
+      maintenance: [
         'Show my assigned work orders',
         'Mark work order in progress',
         'Mark work order resolved',
@@ -125,7 +125,7 @@ const AGENT_PROMPT_LIBRARY: Record<string, AgentQuickPrompts> = {
       ],
       admin: ['Check my unread notifications', 'Mark all notifications read'],
       security: ['Check my unread notifications'],
-      technician: ['Check my unread notifications'],
+      maintenance: ['Check my unread notifications'],
     },
   },
 }
@@ -150,7 +150,7 @@ const ROLE_PROMPTS: Record<UserRole, string[]> = {
     'Check visitor status',
     'Approve visitor Rohan immediately and grant entry',
   ],
-  technician: [
+  maintenance: [
     'Show my assigned work orders',
     'Mark work order in progress',
     'Mark work order resolved',

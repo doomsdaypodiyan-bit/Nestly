@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, status
 
-from app.api.deps import get_current_user, get_identity, get_repository
+from app.api.deps import get_active_user, get_identity, get_repository
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse
@@ -34,7 +34,7 @@ router = APIRouter(prefix="/api", tags=["Resident Portal & Community"])
     summary="Fetch live resident dashboard metrics, breakdowns, and announcements",
 )
 def read_resident_dashboard(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> ResidentDashboardSummary:
@@ -51,7 +51,7 @@ def read_resident_dashboard(
     summary="List household family members for the signed-in resident",
 )
 def list_family_members(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[FamilyMemberResponse]:
@@ -70,7 +70,7 @@ def list_family_members(
 )
 def create_family_member(
     payload: FamilyMemberCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> FamilyMemberResponse:
@@ -87,7 +87,7 @@ def create_family_member(
 )
 def delete_family_member(
     member_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> dict[str, str]:
@@ -107,7 +107,7 @@ def delete_family_member(
     summary="Get unified resident service, booking, grocery, and visitor activity",
 )
 def list_resident_activity(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> list[ResidentActivityItem]:
@@ -124,7 +124,7 @@ def list_resident_activity(
     summary="Get community notices, upcoming events, and important contacts",
 )
 def read_community_info(
-    _current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    _current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> CommunityInfoResponse:
@@ -143,7 +143,7 @@ def read_community_info(
 )
 def publish_community_notice(
     payload: CommunityNoticeCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> CommunityNoticeResponse:
@@ -162,7 +162,7 @@ def publish_community_notice(
 )
 def publish_community_event(
     payload: CommunityEventCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> CommunityEventResponse:
@@ -181,7 +181,7 @@ def publish_community_event(
 )
 def create_community_contact(
     payload: CommunityContactCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> CommunityContactResponse:

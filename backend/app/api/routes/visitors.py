@@ -5,7 +5,7 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import get_current_user, get_identity, get_repository
+from app.api.deps import get_active_user, get_identity, get_repository
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse
@@ -33,7 +33,7 @@ router = APIRouter(prefix="/api/visitors", tags=["Visitors & Security"])
 )
 def register_visitor(
     payload: VisitorCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> VisitorResponse:
@@ -53,7 +53,7 @@ def register_visitor(
     summary="List visitors permitted for the authenticated role",
 )
 def list_visitors(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     visitor_status: VisitorStatus | None = Query(default=None, alias="status"),
@@ -84,7 +84,7 @@ def list_visitors(
     summary="List recent gate entry/exit logs (security and admin only)",
 )
 def list_gate_logs(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     limit: int = Query(default=30, ge=1, le=100),
@@ -112,7 +112,7 @@ def list_gate_logs(
 def approve_or_reject_visitor(
     visitor_id: UUID,
     payload: VisitorApprovalRequest,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> VisitorResponse:
@@ -138,7 +138,7 @@ def approve_or_reject_visitor(
 )
 def log_visitor_entry(
     visitor_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> VisitorEntryLogResponse:
@@ -164,7 +164,7 @@ def log_visitor_entry(
 )
 def log_visitor_exit(
     visitor_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> VisitorEntryLogResponse:

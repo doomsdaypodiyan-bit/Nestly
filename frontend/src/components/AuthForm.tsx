@@ -1,11 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
-  ArrowLeft,
-  Check,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Eye,
   EyeOff,
   Home,
@@ -15,6 +11,7 @@ import {
   Shield,
   ShieldCheck,
   Sparkles,
+  UserPlus,
   Wrench,
 } from 'lucide-react'
 import { ENTITY_ORDER, ENTITY_PORTALS } from '../lib/entityPortals'
@@ -26,7 +23,14 @@ const ENTITY_ICONS: Record<UserRole, typeof Home> = {
   resident: Home,
   security: ShieldCheck,
   admin: Shield,
-  technician: Wrench,
+  maintenance: Wrench,
+}
+
+const ROLE_SUMMARIES: Record<UserRole, string> = {
+  resident: 'Public registration enabled · Dashboard, maintenance, visitors & groceries',
+  security: 'Admin-invited · Gate verification, deliveries & security alerts',
+  maintenance: 'Admin-invited · Assigned repair tickets & field resolution updates',
+  admin: 'Role-protected · Approvals, staff onboarding, dispatch & AI Control Center',
 }
 
 export interface AuthExternalError {
@@ -35,34 +39,17 @@ export interface AuthExternalError {
 }
 
 interface AuthFormProps {
-  entity: UserRole
   initialMode?: 'signin' | 'signup'
-  slideDirection?: 'forward' | 'backward'
   externalError?: AuthExternalError | null
-  onBackToHub: () => void
-  onSelectEntity: (role: UserRole, mode?: 'signin' | 'signup') => void
   onClearExternalError?: () => void
 }
 
 export function AuthForm({
-  entity,
   initialMode = 'signin',
-  slideDirection = 'forward',
   externalError = null,
-  onBackToHub,
-  onSelectEntity,
   onClearExternalError,
 }: AuthFormProps) {
-  const portal = ENTITY_PORTALS[entity]
-  const PortalIcon = ENTITY_ICONS[entity]
-
-  const currentIndex = ENTITY_ORDER.indexOf(entity)
-  const prevRole = ENTITY_ORDER[(currentIndex - 1 + ENTITY_ORDER.length) % ENTITY_ORDER.length]
-  const nextRole = ENTITY_ORDER[(currentIndex + 1) % ENTITY_ORDER.length]
-
-  const [mode, setMode] = useState<'signin' | 'signup'>(
-    portal.allowSignup ? initialMode : 'signin',
-  )
+  const [mode, setMode] = useState<'signin' | 'signup'>(initialMode)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -72,38 +59,11 @@ export function AuthForm({
   const [info, setInfo] = useState<string | null>(null)
 
   useEffect(() => {
-    setMode(portal.allowSignup ? initialMode : 'signin')
+    setMode(initialMode)
     setError(null)
     setInfo(null)
     setShowPassword(false)
-  }, [entity, initialMode, portal.allowSignup])
-
-  // Keyboard Left/Right slide navigation when not typing in form fields
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return
-      }
-      if (event.key === 'ArrowLeft') {
-        event.preventDefault()
-        onClearExternalError?.()
-        onSelectEntity(prevRole, 'signin')
-      } else if (event.key === 'ArrowRight') {
-        event.preventDefault()
-        onClearExternalError?.()
-        onSelectEntity(nextRole, 'signin')
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [nextRole, onClearExternalError, onSelectEntity, prevRole])
+  }, [initialMode])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -149,7 +109,7 @@ export function AuthForm({
           setError(signUpError.message)
         } else if (!data.session) {
           setInfo(
-            'Account created! Please confirm your email if verification is enabled, then sign in.',
+            'Account created! Please confirm your email address using the link we sent, then sign in.',
           )
           setMode('signin')
         }
@@ -162,205 +122,108 @@ export function AuthForm({
   }
 
   const displayedError = error ?? externalError?.message ?? null
-  const slideAnimClass =
-    slideDirection === 'backward' ? 'animate-slide-backward' : 'animate-slide-forward'
 
   return (
     <section
-      aria-label={`${portal.portalTitle} login slide`}
+      aria-label="Nestly unified login"
       className="mx-auto max-w-6xl py-2 sm:py-4"
     >
-      {/* Top Selected Role Indicator + Slide Deck Controls */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={onBackToHub}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Change Role
-          </button>
-
-          <div
-            role="status"
-            aria-live="polite"
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-2xs ${portal.badgeClass}`}
-          >
-            <Check className="h-3.5 w-3.5" />
-            <span>Selected Role: {portal.shortLabel}</span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <nav
-            aria-label="Entity login slides"
-            className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-2xs"
-          >
-            {ENTITY_ORDER.map((role) => {
-              const item = ENTITY_PORTALS[role]
-              const active = role === entity
-              return (
-                <a
-                  key={role}
-                  href={item.path}
-                  aria-current={active ? 'page' : undefined}
-                  onClick={(e) => {
-                    e.preventDefault()
-                    onClearExternalError?.()
-                    onSelectEntity(role, 'signin')
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-slate-900 ${active
-                    ? item.pillActiveClass
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                >
-                  <span className="font-mono text-[10px] opacity-75">{item.slideNumber}</span>
-                  <span>{item.shortLabel}</span>
-                </a>
-              )
-            })}
-          </nav>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                onClearExternalError?.()
-                onSelectEntity(prevRole, 'signin')
-              }}
-              aria-label={`Previous slide: ${ENTITY_PORTALS[prevRole].portalTitle}`}
-              title={`Previous: ${ENTITY_PORTALS[prevRole].shortLabel}`}
-              className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-2xs transition hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onClearExternalError?.()
-                onSelectEntity(nextRole, 'signin')
-              }}
-              aria-label={`Next slide: ${ENTITY_PORTALS[nextRole].portalTitle}`}
-              title={`Next: ${ENTITY_PORTALS[nextRole].shortLabel}`}
-              className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-2xs transition hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Individual Full-Stage Entity Slide */}
-      <div
-        key={entity}
-        className={`relative overflow-hidden rounded-3xl bg-gradient-to-br p-5 shadow-2xl sm:p-8 lg:p-10 ${portal.stageGradientClass} ${slideAnimClass}`}
-      >
-        {/* Atmospheric Grid + Radial Spotlights */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 p-5 shadow-2xl sm:p-8 lg:p-10">
         <div className="pointer-events-none absolute inset-0 bg-slide-grid opacity-80" />
-        <div
-          className={`pointer-events-none absolute -top-24 -left-20 h-72 w-72 rounded-full blur-3xl ${portal.glowPrimaryClass}`}
-        />
-        <div
-          className={`pointer-events-none absolute -right-16 -bottom-24 h-72 w-72 rounded-full blur-3xl ${portal.glowSecondaryClass}`}
-        />
+        <div className="pointer-events-none absolute -top-24 -left-20 h-72 w-72 rounded-full bg-emerald-500/20 blur-3xl" />
+        <div className="pointer-events-none absolute -right-16 -bottom-24 h-72 w-72 rounded-full bg-indigo-500/20 blur-3xl" />
 
         <div className="relative grid items-stretch gap-8 lg:grid-cols-12">
-          {/* Left Slide Showcase Column */}
+          {/* Left Unified Portal Overview */}
           <div className="flex flex-col justify-between text-white lg:col-span-7">
             <div>
               <div className="flex flex-wrap items-center gap-2.5">
-                <span
-                  className={`inline-flex items-center gap-2 rounded-full border bg-white/10 px-3.5 py-1 text-xs font-semibold backdrop-blur-md ${portal.accentBorderClass} text-white`}
-                >
-                  <PortalIcon className={`h-3.5 w-3.5 ${portal.accentLightTextClass}`} />
-                  <span>
-                    SLIDE {portal.slideNumber} / 04
-                  </span>
+                <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/35 bg-white/10 px-3.5 py-1 text-xs font-semibold text-white backdrop-blur-md">
+                  <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
+                  <span>UNIFIED COMMUNITY AUTHENTICATION</span>
                   <span className="text-white/40">·</span>
-                  <span className={portal.accentLightTextClass}>{portal.heroEyebrow}</span>
+                  <span className="text-emerald-200">Auto-Routed by Role</span>
                 </span>
-                <code className="rounded-full border border-white/15 bg-black/25 px-3 py-1 text-[11px] font-medium text-slate-200">
-                  {portal.path}
-                </code>
               </div>
 
-              <h2 className="mt-5 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
-                {portal.heroHeadline}
-              </h2>
+              <h1 className="mt-5 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                One sign-in for your entire community
+              </h1>
               <p className="mt-3 max-w-xl text-sm leading-relaxed text-slate-200 sm:text-base">
-                {portal.tagline}
+                Sign in once with Email or Google. Nestly verifies your role and account status
+                through Supabase Auth and FastAPI, then opens the exact workspace for your role.
               </p>
 
-              {/* 2x2 Bento Feature Showcase Grid */}
+              {/* 2x2 Role Capability Showcase */}
               <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {portal.bentoCards.map((tile) => (
-                  <div
-                    key={tile.label}
-                    className="rounded-2xl border border-white/12 bg-white/[0.07] p-4 backdrop-blur-md transition hover:bg-white/[0.1]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-                        {tile.label}
-                      </span>
-                      <Sparkles className={`h-3.5 w-3.5 ${portal.accentLightTextClass}`} />
-                    </div>
-                    <p className="mt-1 text-base font-bold text-white">{tile.metric}</p>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-300">{tile.detail}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Slide Footer: Provisioning Note + Pagination Dots */}
-            <div className="mt-7 flex flex-col gap-4 border-t border-white/12 pt-5 sm:flex-row sm:items-end sm:justify-between">
-              <p className="max-w-md text-xs leading-relaxed text-slate-300">
-                {portal.provisionNote}
-              </p>
-
-              <div className="flex items-center gap-2 self-start sm:self-auto" aria-label="Slide pagination">
                 {ENTITY_ORDER.map((role) => {
-                  const active = role === entity
+                  const portal = ENTITY_PORTALS[role]
+                  const Icon = ENTITY_ICONS[role]
                   return (
-                    <button
+                    <div
                       key={role}
-                      type="button"
-                      aria-label={`Jump to slide ${ENTITY_PORTALS[role].slideNumber}: ${ENTITY_PORTALS[role].shortLabel}`}
-                      aria-pressed={active}
-                      onClick={() => {
-                        onClearExternalError?.()
-                        onSelectEntity(role, 'signin')
-                      }}
-                      className={`h-2.5 rounded-full transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${active ? 'w-8 bg-white' : 'w-2.5 bg-white/35 hover:bg-white/60'
-                        }`}
-                    />
+                      className="rounded-2xl border border-white/12 bg-white/[0.07] p-4 backdrop-blur-md"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
+                          <Icon className={`h-3.5 w-3.5 ${portal.accentLightTextClass}`} />
+                          {portal.shortLabel}
+                        </span>
+                        <span className="rounded-full border border-white/15 bg-black/25 px-2 py-0.5 text-[10px] font-medium text-slate-200">
+                          {role === 'resident' ? 'Public Sign-Up' : 'Staff / Admin'}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                        {ROLE_SUMMARIES[role]}
+                      </p>
+                    </div>
                   )
                 })}
               </div>
             </div>
+
+            <div className="mt-7 border-t border-white/12 pt-5">
+              <p className="max-w-xl text-xs leading-relaxed text-slate-300">
+                <strong className="font-semibold text-white">Staff onboarding workflow:</strong>{' '}
+                Security and Maintenance staff are invited by a Community Admin, verify their email,
+                complete their profile, and receive Admin approval before workspace activation.
+              </p>
+            </div>
           </div>
 
-          {/* Right Floating Auth Card Column */}
+          {/* Right Common Auth Card */}
           <div className="flex items-center lg:col-span-5">
             <div className="w-full rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-slate-900/10 sm:p-7">
               <div className="mb-5">
                 <div className="flex items-center justify-between gap-2">
                   <span
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${portal.badgeClass}`}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      mode === 'signup'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : 'border-slate-200 bg-slate-100 text-slate-700'
+                    }`}
                   >
-                    <PortalIcon className="h-3 w-3" />
-                    Selected: {portal.shortLabel}
-                  </span>
-                  <span className="font-mono text-[11px] font-medium text-slate-400">
-                    {portal.slideNumber} / 04
+                    {mode === 'signup' ? (
+                      <>
+                        <UserPlus className="h-3 w-3" />
+                        Resident Registration
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="h-3 w-3" />
+                        Resident · Staff · Admin
+                      </>
+                    )}
                   </span>
                 </div>
 
-                <h1 className="mt-3 text-xl font-bold tracking-tight text-slate-900">
-                  {mode === 'signin' ? portal.loginHeading : 'Create Resident Account'}
-                </h1>
+                <h2 className="mt-3 text-xl font-bold tracking-tight text-slate-900">
+                  {mode === 'signin' ? 'Sign in to Nestly' : 'Create Resident Account'}
+                </h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                  Role isolation is enforced server-side via Supabase Auth and FastAPI.
+                  {mode === 'signin'
+                    ? 'You will be redirected to your Resident, Security, Maintenance, or Admin dashboard.'
+                    : 'Public registration creates a Resident account. Staff members must use an Admin invite.'}
                 </p>
               </div>
 
@@ -382,27 +245,10 @@ export function AuthForm({
               {displayedError && (
                 <div
                   role="alert"
-                  className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
+                  className="mb-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
                 >
-                  <div className="flex items-start gap-2">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-                    <span className="leading-relaxed">{displayedError}</span>
-                  </div>
-                  {externalError?.actualRole && externalError.actualRole !== entity && (
-                    <div className="mt-2.5 pl-6">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const target = externalError.actualRole!
-                          onClearExternalError?.()
-                          onSelectEntity(target, 'signin')
-                        }}
-                        className="rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700"
-                      >
-                        Switch to {ENTITY_PORTALS[externalError.actualRole].portalTitle} Slide
-                      </button>
-                    </div>
-                  )}
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                  <span className="leading-relaxed">{displayedError}</span>
                 </div>
               )}
 
@@ -417,7 +263,7 @@ export function AuthForm({
               )}
 
               <form onSubmit={handleSubmit} className="space-y-4">
-                {mode === 'signup' && portal.allowSignup && (
+                {mode === 'signup' && (
                   <div>
                     <label
                       htmlFor="displayName"
@@ -432,14 +278,14 @@ export function AuthForm({
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder="Aarav Mehta"
-                      className={`mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 transition focus:outline-none ${portal.ringClass}`}
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 focus:outline-none"
                     />
                   </div>
                 )}
 
                 <div>
                   <label htmlFor="email" className="block text-xs font-semibold text-slate-700">
-                    {portal.shortLabel} email address
+                    Email address
                   </label>
                   <div className="relative mt-1.5">
                     <Mail className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-slate-400" />
@@ -450,8 +296,8 @@ export function AuthForm({
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder={portal.emailPlaceholder}
-                      className={`w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-3.5 pl-10 text-sm text-slate-900 transition focus:outline-none ${portal.ringClass}`}
+                      placeholder="you@nestly.app"
+                      className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-3.5 pl-10 text-sm text-slate-900 transition focus:border-slate-900 focus:ring-2 focus:ring-slate-900/15 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -470,7 +316,7 @@ export function AuthForm({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Enter your password"
-                      className={`w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-10 pl-10 text-sm text-slate-900 transition focus:outline-none ${portal.ringClass}`}
+                      className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-10 pl-10 text-sm text-slate-900 transition focus:border-slate-900 focus:ring-2 focus:ring-slate-900/15 focus:outline-none"
                     />
                     <button
                       type="button"
@@ -490,15 +336,15 @@ export function AuthForm({
                 <button
                   type="submit"
                   disabled={loading || !isSupabaseConfigured}
-                  className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${portal.buttonClass}`}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                   {loading
                     ? mode === 'signin'
-                      ? `Verifying ${portal.shortLabel} Session...`
+                      ? 'Signing in...'
                       : 'Creating resident account...'
                     : mode === 'signin'
-                      ? `Sign in to ${portal.portalTitle}`
+                      ? 'Sign in'
                       : 'Create resident account'}
                 </button>
               </form>
@@ -513,7 +359,7 @@ export function AuthForm({
 
               <GoogleAuthButton
                 variant="light"
-                pendingRole={entity}
+                pendingRole={null}
                 disabled={loading}
                 onBeforeStart={() => {
                   setError(null)
@@ -523,56 +369,39 @@ export function AuthForm({
                 onError={(message) => setError(message)}
               />
 
-              {portal.allowSignup ? (
-                <div className="mt-5 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
-                  {mode === 'signin' ? (
-                    <>
-                      New to Nestly?{' '}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMode('signup')
-                          setError(null)
-                          setInfo(null)
-                        }}
-                        className="font-semibold text-slate-900 underline underline-offset-2 hover:text-emerald-700"
-                      >
-                        Create a resident account
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      Already have a resident account?{' '}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMode('signin')
-                          setError(null)
-                          setInfo(null)
-                        }}
-                        className="font-semibold text-slate-900 underline underline-offset-2 hover:text-emerald-700"
-                      >
-                        Sign in
-                      </button>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <div className="mt-5 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
-                  Are you a resident looking to register?{' '}
-                  <a
-                    href="/login/resident?mode=signup"
-                    onClick={(e) => {
-                      e.preventDefault()
-                      onClearExternalError?.()
-                      onSelectEntity('resident', 'signup')
-                    }}
-                    className="font-semibold text-slate-900 underline underline-offset-2"
-                  >
-                    Open Resident Sign Up Slide
-                  </a>
-                </div>
-              )}
+              <div className="mt-5 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
+                {mode === 'signin' ? (
+                  <>
+                    New resident to Nestly?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('signup')
+                        setError(null)
+                        setInfo(null)
+                      }}
+                      className="font-semibold text-slate-900 underline underline-offset-2 hover:text-emerald-700"
+                    >
+                      Register as Resident
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('signin')
+                        setError(null)
+                        setInfo(null)
+                      }}
+                      className="font-semibold text-slate-900 underline underline-offset-2 hover:text-emerald-700"
+                    >
+                      Sign in
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>

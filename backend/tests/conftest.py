@@ -12,7 +12,14 @@ from app.api.deps import get_repository, get_token_verifier
 from app.core.config import Settings, get_settings
 from app.core.security import ApiError, AuthenticatedIdentity
 from app.main import create_app
-from app.schemas.auth import ApartmentRecord, ApartmentSummary, CurrentUserResponse, UserRole
+from app.schemas.auth import (
+    AccountStatus,
+    ApartmentRecord,
+    ApartmentSummary,
+    CurrentUserResponse,
+    StaffInviteResponse,
+    UserRole,
+)
 from app.schemas.complaint import (
     ComplaintCategory,
     ComplaintPriority,
@@ -118,6 +125,7 @@ class InMemoryTestRepository:
     """Deterministic in-memory repository used strictly for isolated unit/API tests."""
 
     profiles: dict[str, CurrentUserResponse] = field(default_factory=dict)
+    staff_invitations: list[StaffInviteResponse] = field(default_factory=list)
     apartments: dict[str, ApartmentSummary] = field(default_factory=dict)
     complaints: list[ComplaintResponse] = field(default_factory=list)
     technicians: list[TechnicianResponse] = field(default_factory=list)
@@ -154,12 +162,24 @@ class InMemoryTestRepository:
     approval_requests: list[ApprovalRequestResponse] = field(default_factory=list)
 
     def get_user_profile(
-        self, user_id: str, email: str | None, access_token: str | None = None
+        self,
+        user_id: str,
+        email: str | None,
+        access_token: str | None = None,
+        email_verified: bool | None = None,
     ) -> CurrentUserResponse | None:
         profile = self.profiles.get(user_id)
         if profile is None:
             return None
-        return profile.model_copy(update={"email": email or profile.email})
+        updates: dict[str, Any] = {}
+        if email:
+            updates["email"] = email
+        if email_verified is True and not profile.email_verified:
+            updates["email_verified"] = True
+        if updates:
+            profile = profile.model_copy(update=updates)
+            self.profiles[user_id] = profile
+        return profile
 
     def ensure_resident_profile(
         self,
@@ -168,25 +188,60 @@ class InMemoryTestRepository:
         display_name: str | None = None,
         avatar_url: str | None = None,
         access_token: str | None = None,
+        email_verified: bool = True,
     ) -> CurrentUserResponse | None:
-        existing = self.get_user_profile(user_id, email, access_token)
+        existing = self.get_user_profile(
+            user_id, email, access_token, email_verified=email_verified
+        )
         if existing is not None:
             return existing
+        inv = None
+        if email:
+            now = datetime.now(timezone.utc)
+            for idx, item in enumerate(self.staff_invitations):
+                if (
+                    item.email.lower() == email.strip().lower()
+                    and item.status == "invited"
+                    and item.expires_at > now
+                ):
+                    inv = item
+                    self.staff_invitations[idx] = item.model_copy(update={"status": "registered"})
+                    break
+
+        target_role = inv.invited_role if inv else UserRole.RESIDENT
+        target_status = AccountStatus.PENDING if inv else AccountStatus.ACTIVE
         resolved_name = (
             (display_name or "").strip()[:100]
+            or (inv.display_name.strip()[:100] if inv and inv.display_name else "")
             or (email.split("@")[0].strip()[:100] if email and "@" in email else "")
-            or "Nestly Resident"
+            or "Nestly User"
         )
         created = CurrentUserResponse(
             id=user_id,
             email=email,
-            role=UserRole.RESIDENT,
+            role=target_role,
+            status=target_status,
+            email_verified=email_verified,
+            profile_completed=inv is None,
+            invited_role=inv.invited_role if inv else None,
+            skills=list(inv.skills) if inv and target_role == UserRole.MAINTENANCE else [],
             display_name=resolved_name,
             avatar_url=avatar_url.strip() if avatar_url and avatar_url.strip() else None,
             created_at=datetime.now(timezone.utc),
             apartments=[],
         )
         self.profiles[user_id] = created
+        if inv and target_role == UserRole.MAINTENANCE:
+            self.technicians.append(
+                TechnicianResponse(
+                    id=str(uuid4()),
+                    profile_id=user_id,
+                    display_name=resolved_name,
+                    skills=list(inv.skills),
+                    availability_status="available",
+                    active=False,
+                )
+            )
         return created
 
     def update_user_profile(
@@ -196,20 +251,176 @@ class InMemoryTestRepository:
         display_name: str | None,
         phone: str | None,
         avatar_url: str | None = None,
+        skills: list[str] | None = None,
         access_token: str | None = None,
     ) -> CurrentUserResponse | None:
         profile = self.profiles.get(user_id)
         if profile is None:
             return None
-        updates = {}
+        updates: dict[str, Any] = {}
         if display_name is not None:
             updates["display_name"] = display_name.strip()
         if phone is not None:
             updates["phone"] = phone.strip() or None
         if avatar_url is not None:
             updates["avatar_url"] = avatar_url.strip() or None
+        final_name = str(updates.get("display_name", profile.display_name)).strip()
+        final_phone = updates["phone"] if "phone" in updates else profile.phone
+        if len(final_name) >= 2 and bool((final_phone or "").strip()):
+            updates["profile_completed"] = True
+        if profile.role == UserRole.MAINTENANCE and skills is not None:
+            clean_skills = [s.strip().lower() for s in skills if s.strip()]
+            updates["skills"] = clean_skills
+            for idx, tech in enumerate(self.technicians):
+                if tech.profile_id == user_id:
+                    self.technicians[idx] = tech.model_copy(update={"skills": clean_skills})
+                    break
         updated = profile.model_copy(update=updates)
         self.profiles[user_id] = updated
+        return updated
+
+    def list_all_users(
+        self, access_token: str | None = None
+    ) -> list[CurrentUserResponse]:
+        return list(self.profiles.values())
+
+    def list_staff_invitations(
+        self, access_token: str | None = None
+    ) -> list[StaffInviteResponse]:
+        return list(self.staff_invitations)
+
+    def create_staff_invitation(
+        self,
+        email: str,
+        role: UserRole,
+        invited_by: str,
+        display_name: str | None = None,
+        skills: list[str] | None = None,
+        redirect_url: str | None = None,
+        access_token: str | None = None,
+    ) -> StaffInviteResponse:
+        normalized = email.strip().lower()
+        if any((p.email or "").lower() == normalized for p in self.profiles.values()):
+            raise ApiError(
+                status_code=409,
+                detail="An account with this email already exists.",
+                error_code="USER_ALREADY_EXISTS",
+            )
+        for idx, item in enumerate(self.staff_invitations):
+            if item.email.lower() == normalized and item.status == "invited":
+                self.staff_invitations[idx] = item.model_copy(update={"status": "revoked"})
+        now = datetime.now(timezone.utc)
+        inv = StaffInviteResponse(
+            id=str(uuid4()),
+            email=normalized,
+            invited_role=role,
+            display_name=display_name.strip() if display_name else None,
+            skills=[s.strip().lower() for s in (skills or []) if s.strip()],
+            invited_by=invited_by,
+            status="invited",
+            email_sent=True,
+            note="Test invitation created.",
+            expires_at=now + timedelta(days=7),
+            created_at=now,
+        )
+        self.staff_invitations.insert(0, inv)
+        return inv
+
+    def revoke_staff_invitation(
+        self, invitation_id: str, access_token: str | None = None
+    ) -> bool:
+        for idx, item in enumerate(self.staff_invitations):
+            if item.id == invitation_id:
+                self.staff_invitations[idx] = item.model_copy(update={"status": "revoked"})
+                return True
+        return False
+
+    def update_user_status(
+        self,
+        user_id: str,
+        new_status: AccountStatus,
+        reason: str | None,
+        reviewed_by: str,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse | None:
+        profile = self.profiles.get(user_id)
+        if profile is None:
+            return None
+        updated = profile.model_copy(
+            update={
+                "status": new_status,
+                "status_reason": reason.strip() if reason and reason.strip() else None,
+            }
+        )
+        self.profiles[user_id] = updated
+        if updated.role == UserRole.MAINTENANCE:
+            found = False
+            for idx, tech in enumerate(self.technicians):
+                if tech.profile_id == user_id:
+                    self.technicians[idx] = tech.model_copy(
+                        update={"active": new_status == AccountStatus.ACTIVE}
+                    )
+                    found = True
+                    break
+            if not found and new_status == AccountStatus.ACTIVE:
+                self.technicians.append(
+                    TechnicianResponse(
+                        id=str(uuid4()),
+                        profile_id=user_id,
+                        display_name=updated.display_name,
+                        skills=list(updated.skills),
+                        availability_status="available",
+                        active=True,
+                    )
+                )
+        return updated
+
+    def update_user_role(
+        self,
+        user_id: str,
+        new_role: UserRole,
+        skills: list[str] | None,
+        reviewed_by: str,
+        access_token: str | None = None,
+    ) -> CurrentUserResponse | None:
+        profile = self.profiles.get(user_id)
+        if profile is None:
+            return None
+        clean_skills = (
+            [s.strip().lower() for s in skills if s.strip()]
+            if skills is not None
+            else profile.skills
+        )
+        updated = profile.model_copy(update={"role": new_role, "skills": clean_skills})
+        self.profiles[user_id] = updated
+        if new_role == UserRole.MAINTENANCE:
+            found = False
+            for idx, tech in enumerate(self.technicians):
+                if tech.profile_id == user_id:
+                    self.technicians[idx] = tech.model_copy(
+                        update={
+                            "skills": clean_skills,
+                            "active": updated.status == AccountStatus.ACTIVE,
+                        }
+                    )
+                    found = True
+                    break
+            if not found:
+                self.technicians.append(
+                    TechnicianResponse(
+                        id=str(uuid4()),
+                        profile_id=user_id,
+                        display_name=updated.display_name,
+                        skills=clean_skills,
+                        availability_status="available",
+                        active=updated.status == AccountStatus.ACTIVE,
+                    )
+                )
+        elif profile.role == UserRole.MAINTENANCE:
+            for idx, tech in enumerate(self.technicians):
+                if tech.profile_id == user_id:
+                    self.technicians[idx] = tech.model_copy(update={"active": False})
+                    break
         return updated
 
     def list_apartments(
@@ -2003,22 +2214,45 @@ class FakeTokenVerifier:
     """Maps static test tokens to verified user identities."""
 
     TOKEN_MAP = {
-        "token-resident-1": (RESIDENT_1_ID, "resident1@nestly.local", None, None),
-        "token-resident-2": (RESIDENT_2_ID, "resident2@nestly.local", None, None),
-        "token-admin": (ADMIN_ID, "admin@nestly.local", None, None),
-        "token-security": (SECURITY_ID, "security@nestly.local", None, None),
-        "token-technician": (TECHNICIAN_ID, "tech1@nestly.local", None, None),
+        "token-resident-1": (RESIDENT_1_ID, "resident1@nestly.local", None, None, True),
+        "token-resident-2": (RESIDENT_2_ID, "resident2@nestly.local", None, None, True),
+        "token-admin": (ADMIN_ID, "admin@nestly.local", None, None, True),
+        "token-security": (SECURITY_ID, "security@nestly.local", None, None, True),
+        "token-technician": (TECHNICIAN_ID, "tech1@nestly.local", None, None, True),
         "token-google-new": (
             "99999999-9999-4999-8999-999999999999",
             "new.google.user@gmail.com",
             "Riya Sharma",
             "https://lh3.googleusercontent.com/a/example-avatar",
+            True,
         ),
         "token-google-linked-admin": (
             ADMIN_ID,
             "admin@nestly.local",
             "Priya Google",
             "https://lh3.googleusercontent.com/a/admin-avatar",
+            True,
+        ),
+        "token-staff-invited-unverified": (
+            "77777777-7777-4777-8777-777777777771",
+            "alex.guard@nestly.local",
+            "Alex Guard",
+            None,
+            False,
+        ),
+        "token-staff-invited-verified": (
+            "77777777-7777-4777-8777-777777777771",
+            "alex.guard@nestly.local",
+            "Alex Guard",
+            None,
+            True,
+        ),
+        "token-maint-invited-verified": (
+            "77777777-7777-4777-8777-777777777772",
+            "sam.fix@nestly.local",
+            "Sam Fix",
+            None,
+            True,
         ),
     }
 
@@ -2029,13 +2263,14 @@ class FakeTokenVerifier:
                 detail="Invalid or expired authentication token.",
                 error_code="INVALID_TOKEN",
             )
-        user_id, email, display_name, avatar_url = self.TOKEN_MAP[token]
+        user_id, email, display_name, avatar_url, email_verified = self.TOKEN_MAP[token]
         return AuthenticatedIdentity(
             user_id=user_id,
             email=email,
             access_token=token,
             display_name=display_name,
             avatar_url=avatar_url,
+            email_verified=email_verified,
         )
 
 
@@ -2106,8 +2341,9 @@ def test_repo() -> InMemoryTestRepository:
             TECHNICIAN_ID: CurrentUserResponse(
                 id=TECHNICIAN_ID,
                 email="tech1@nestly.local",
-                role=UserRole.TECHNICIAN,
+                role=UserRole.MAINTENANCE,
                 display_name="Carlos Rivera",
+                skills=["plumbing", "hvac"],
                 created_at=now,
                 apartments=[],
             ),

@@ -37,8 +37,8 @@ def list_technicians(
     """List active technicians for admin dispatch or technician lookup."""
     require_roles(
         actor,
-        {UserRole.ADMIN, UserRole.TECHNICIAN},
-        "Only admins and technicians can view the technician roster.",
+        {UserRole.ADMIN, UserRole.MAINTENANCE},
+        "Only admins and maintenance staff can view the technician roster.",
     )
     return repo.list_technicians(access_token)
 
@@ -52,8 +52,8 @@ def get_eligible_technicians(
     """Rank available technicians by skill match and lowest active workload."""
     require_roles(
         actor,
-        {UserRole.ADMIN, UserRole.TECHNICIAN},
-        "Only admins and technicians can query eligible technicians.",
+        {UserRole.ADMIN, UserRole.MAINTENANCE},
+        "Only admins and maintenance staff can query eligible technicians.",
     )
     techs = repo.list_technicians(access_token)
     all_orders, _ = repo.list_work_orders(
@@ -159,11 +159,11 @@ def list_work_orders(
     """List all work orders for admin or assigned work orders for technician."""
     require_roles(
         actor,
-        {UserRole.ADMIN, UserRole.TECHNICIAN},
-        "Only admins and technicians can view work orders.",
+        {UserRole.ADMIN, UserRole.MAINTENANCE},
+        "Only admins and maintenance staff can view work orders.",
     )
     scoped_tech_id: str | None = None
-    if actor.role == UserRole.TECHNICIAN:
+    if actor.role == UserRole.MAINTENANCE:
         tech = repo.get_technician_by_profile_id(actor.id, access_token)
         if tech is None:
             return WorkOrderListResponse(items=[], total=0, limit=limit, offset=offset)
@@ -189,8 +189,8 @@ def update_work_order_status(
     """Update work order progress after validating role ownership and state transition."""
     require_roles(
         actor,
-        {UserRole.ADMIN, UserRole.TECHNICIAN},
-        "Only admins and assigned technicians can update work orders.",
+        {UserRole.ADMIN, UserRole.MAINTENANCE},
+        "Only admins and assigned maintenance staff can update work orders.",
     )
     existing = repo.get_work_order_by_id(work_order_id, access_token)
     if existing is None:
@@ -200,7 +200,7 @@ def update_work_order_status(
             error_code="WORK_ORDER_NOT_FOUND",
         )
 
-    if actor.role == UserRole.TECHNICIAN:
+    if actor.role == UserRole.MAINTENANCE:
         tech = repo.get_technician_by_profile_id(actor.id, access_token)
         if tech is None or existing.technician_id != tech.id:
             raise ApiError(

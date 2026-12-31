@@ -4,7 +4,8 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from app.core.security import _extract_profile_metadata
-from tests.conftest import APT_A101, APT_A103
+from app.schemas.auth import UserRole
+from tests.conftest import ADMIN_ID, APT_A101, APT_A103, SECURITY_ID
 
 
 def test_me_requires_authentication(client: TestClient) -> None:
@@ -220,3 +221,237 @@ def test_admin_can_assign_occupied_apartment_to_another_resident(
     )
     assert assigned.status_code == 200
     assert any(apt["id"] == APT_A101 for apt in assigned.json()["apartments"])
+
+
+def test_legacy_technician_role_maps_to_maintenance() -> None:
+    assert UserRole("technician") == UserRole.MAINTENANCE
+    assert UserRole("maintenance") == UserRole.MAINTENANCE
+
+
+def test_staff_invite_verification_profile_completion_and_admin_approval_flow(
+    client: TestClient,
+) -> None:
+    # Resident cannot invite staff
+    forbidden_invite = client.post(
+        "/api/admin/users/invite",
+        headers={"Authorization": "Bearer token-resident-1"},
+        json={"email": "alex.guard@nestly.local", "role": "security"},
+    )
+    assert forbidden_invite.status_code == 403
+
+    # Admin invites Security staff
+    invite = client.post(
+        "/api/admin/users/invite",
+        headers={"Authorization": "Bearer token-admin"},
+        json={
+            "email": "alex.guard@nestly.local",
+            "role": "security",
+            "display_name": "Alex Guard",
+        },
+    )
+    assert invite.status_code == 201
+    assert invite.json()["invited_role"] == "security"
+
+    # Invited staff registers before verifying email -> pending & blocked from domain routes
+    me_unverified = client.get(
+        "/api/me",
+        headers={"Authorization": "Bearer token-staff-invited-unverified"},
+    )
+    assert me_unverified.status_code == 200
+    staff_data = me_unverified.json()
+    assert staff_data["role"] == "security"
+    assert staff_data["status"] == "pending"
+    assert staff_data["email_verified"] is False
+    assert staff_data["profile_completed"] is False
+
+    blocked_visitors = client.get(
+        "/api/visitors",
+        headers={"Authorization": "Bearer token-staff-invited-unverified"},
+    )
+    assert blocked_visitors.status_code == 403
+    assert blocked_visitors.json()["error_code"] == "ACCOUNT_NOT_ACTIVE"
+
+    # Admin cannot approve before email verification
+    too_early = client.patch(
+        f"/api/admin/users/{staff_data['id']}/status",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"status": "active"},
+    )
+    assert too_early.status_code == 422
+    assert too_early.json()["error_code"] == "EMAIL_VERIFICATION_REQUIRED"
+
+    # Email verified, but profile still incomplete
+    me_verified = client.get(
+        "/api/me",
+        headers={"Authorization": "Bearer token-staff-invited-verified"},
+    )
+    assert me_verified.status_code == 200
+    assert me_verified.json()["email_verified"] is True
+    assert me_verified.json()["profile_completed"] is False
+
+    still_incomplete = client.patch(
+        f"/api/admin/users/{staff_data['id']}/status",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"status": "active"},
+    )
+    assert still_incomplete.status_code == 422
+    assert still_incomplete.json()["error_code"] == "PROFILE_COMPLETION_REQUIRED"
+
+    # Staff completes profile
+    completed = client.patch(
+        "/api/profile",
+        headers={"Authorization": "Bearer token-staff-invited-verified"},
+        json={"display_name": "Alex Guard", "phone": "+1-555-0202"},
+    )
+    assert completed.status_code == 200
+    assert completed.json()["profile_completed"] is True
+    assert completed.json()["status"] == "pending"
+
+    # Admin approves -> account becomes active and security routes unlock
+    approved = client.patch(
+        f"/api/admin/users/{staff_data['id']}/status",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"status": "active", "reason": "Verified gate credentials"},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "active"
+
+    visitors_ok = client.get(
+        "/api/visitors",
+        headers={"Authorization": "Bearer token-staff-invited-verified"},
+    )
+    assert visitors_ok.status_code == 200
+
+
+def test_maintenance_invite_activation_suspension_and_role_assignment(
+    client: TestClient,
+) -> None:
+    # Admin invites Maintenance staff with skills
+    invite = client.post(
+        "/api/admin/users/invite",
+        headers={"Authorization": "Bearer token-admin"},
+        json={
+            "email": "sam.fix@nestly.local",
+            "role": "maintenance",
+            "display_name": "Sam Fix",
+            "skills": ["electrical", "elevator"],
+        },
+    )
+    assert invite.status_code == 201
+
+    me = client.get(
+        "/api/me",
+        headers={"Authorization": "Bearer token-maint-invited-verified"},
+    )
+    assert me.status_code == 200
+    maint_id = me.json()["id"]
+    assert me.json()["role"] == "maintenance"
+    assert me.json()["status"] == "pending"
+
+    # Complete profile with skills
+    client.patch(
+        "/api/profile",
+        headers={"Authorization": "Bearer token-maint-invited-verified"},
+        json={
+            "display_name": "Sam Fix",
+            "phone": "+1-555-0303",
+            "skills": ["electrical", "hvac"],
+        },
+    )
+
+    # Inactive maintenance user does not appear as active technician yet
+    techs_before = client.get(
+        "/api/technicians",
+        headers={"Authorization": "Bearer token-admin"},
+    ).json()
+    assert not any(t["profile_id"] == maint_id for t in techs_before)
+
+    # Admin approves -> technician becomes active and work orders unlock
+    approved = client.patch(
+        f"/api/admin/users/{maint_id}/status",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"status": "active"},
+    )
+    assert approved.status_code == 200
+
+    techs_after = client.get(
+        "/api/technicians",
+        headers={"Authorization": "Bearer token-admin"},
+    ).json()
+    assert any(t["profile_id"] == maint_id and t["active"] for t in techs_after)
+
+    wo_ok = client.get(
+        "/api/work-orders",
+        headers={"Authorization": "Bearer token-maint-invited-verified"},
+    )
+    assert wo_ok.status_code == 200
+
+    # Admin suspends -> work orders blocked and technician deactivated
+    suspended = client.patch(
+        f"/api/admin/users/{maint_id}/status",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"status": "suspended", "reason": "Shift audit"},
+    )
+    assert suspended.status_code == 200
+    assert suspended.json()["status"] == "suspended"
+
+    wo_blocked = client.get(
+        "/api/work-orders",
+        headers={"Authorization": "Bearer token-maint-invited-verified"},
+    )
+    assert wo_blocked.status_code == 403
+    assert wo_blocked.json()["error_code"] == "ACCOUNT_NOT_ACTIVE"
+
+    # Admin cannot self-suspend or self-demote
+    self_suspend = client.patch(
+        f"/api/admin/users/{ADMIN_ID}/status",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"status": "suspended"},
+    )
+    assert self_suspend.status_code == 409
+
+    self_demote = client.patch(
+        f"/api/admin/users/{ADMIN_ID}/role",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"role": "resident"},
+    )
+    assert self_demote.status_code == 409
+
+    # Admin can reassign role & view directory
+    reassigned = client.patch(
+        f"/api/admin/users/{SECURITY_ID}/role",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"role": "maintenance", "skills": ["plumbing"]},
+    )
+    assert reassigned.status_code == 200
+    assert reassigned.json()["role"] == "maintenance"
+
+    directory = client.get(
+        "/api/admin/users",
+        headers={"Authorization": "Bearer token-admin"},
+    )
+    assert directory.status_code == 200
+    assert len(directory.json()["users"]) >= 6
+    assert len(directory.json()["invitations"]) == 1
+
+    # Admin can deactivate an account and revoke invitations
+    deactivated = client.patch(
+        f"/api/admin/users/{maint_id}/status",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"status": "deactivated", "reason": "Left team"},
+    )
+    assert deactivated.status_code == 200
+    assert deactivated.json()["status"] == "deactivated"
+
+    extra_invite = client.post(
+        "/api/admin/users/invite",
+        headers={"Authorization": "Bearer token-admin"},
+        json={"email": "temp.guard@nestly.local", "role": "security"},
+    )
+    assert extra_invite.status_code == 201
+    revoked = client.delete(
+        f"/api/admin/users/invitations/{extra_invite.json()['id']}",
+        headers={"Authorization": "Bearer token-admin"},
+    )
+    assert revoked.status_code == 200
+    assert revoked.json()["status"] == "revoked"

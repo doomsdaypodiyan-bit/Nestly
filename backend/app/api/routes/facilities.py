@@ -5,7 +5,7 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import get_current_user, get_identity, get_repository
+from app.api.deps import get_active_user, get_identity, get_repository
 from app.core.security import AuthenticatedIdentity
 from app.database.repository import DataRepository
 from app.schemas.auth import CurrentUserResponse
@@ -33,7 +33,7 @@ router = APIRouter(prefix="/api", tags=["Facilities & Bookings"])
     summary="List community facilities",
 )
 def list_facilities(
-    _current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    _current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     include_inactive: bool = Query(default=False),
@@ -55,7 +55,7 @@ def list_facilities(
 )
 def create_facility(
     payload: FacilityCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> FacilityResponse:
@@ -77,7 +77,7 @@ def create_facility(
 def update_facility(
     facility_id: UUID,
     payload: FacilityUpdate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> FacilityResponse:
@@ -98,7 +98,7 @@ def update_facility(
 )
 def delete_facility(
     facility_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> dict[str, str]:
@@ -119,7 +119,7 @@ def delete_facility(
 )
 def get_facility_availability(
     facility_id: UUID,
-    _current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    _current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     target_date: date = Query(default_factory=date.today, alias="date"),
@@ -141,7 +141,7 @@ def get_facility_availability(
 )
 def get_facility_weekly_availability(
     facility_id: UUID,
-    _current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    _current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     start_date: date = Query(default_factory=date.today),
@@ -170,7 +170,7 @@ def get_facility_weekly_availability(
 )
 def create_booking(
     payload: BookingCreate,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> BookingResponse:
@@ -190,7 +190,7 @@ def create_booking(
     summary="List bookings (own for resident, all for admin)",
 )
 def list_bookings(
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
     limit: int = Query(default=20, ge=1, le=100),
@@ -219,7 +219,7 @@ def list_bookings(
 )
 def cancel_booking(
     booking_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> BookingResponse:
@@ -246,7 +246,7 @@ def cancel_booking(
 def decide_booking_approval(
     booking_id: UUID,
     payload: BookingDecisionRequest,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> BookingResponse:
@@ -272,7 +272,7 @@ def decide_booking_approval(
 )
 def send_booking_reminder(
     booking_id: UUID,
-    current_user: Annotated[CurrentUserResponse, Depends(get_current_user)],
+    current_user: Annotated[CurrentUserResponse, Depends(get_active_user)],
     identity: Annotated[AuthenticatedIdentity, Depends(get_identity)],
     repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> dict[str, str]:

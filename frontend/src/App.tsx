@@ -19,13 +19,13 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
+import { AccountOnboardingPanel } from './components/AccountOnboardingPanel'
 import { AgentConciergePanel } from './components/AgentConciergePanel'
 import { AIControlCenterPanel } from './components/AIControlCenterPanel'
 import { AuthForm, type AuthExternalError } from './components/AuthForm'
 import { CommunityInfoPanel } from './components/CommunityInfoPanel'
 import { ComplaintForm } from './components/ComplaintForm'
 import { ComplaintList } from './components/ComplaintList'
-import { EntityLoginHub } from './components/EntityLoginHub'
 import { FacilitiesPanel } from './components/FacilitiesPanel'
 import { GroceryPanel } from './components/GroceryPanel'
 import { MaintenancePanel } from './components/MaintenancePanel'
@@ -65,12 +65,7 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
 } from './lib/api'
-import {
-  ENTITY_ORDER,
-  ENTITY_PORTALS,
-  parseAuthModeFromSearch,
-  parseEntityFromPath,
-} from './lib/entityPortals'
+import { parseAuthModeFromSearch } from './lib/entityPortals'
 import {
   consumePendingOAuthEntity,
   extractOAuthCallbackInfo,
@@ -165,7 +160,7 @@ const ROLE_TABS: Record<UserRole, NavItem[]> = {
     { key: 'notifications', label: 'Notifications', icon: Bell },
     { key: 'profile', label: 'Profile', icon: User },
   ],
-  technician: [
+  maintenance: [
     { key: 'work_orders', label: 'Assigned Work Orders', icon: Wrench },
     { key: 'community', label: 'Community Info', icon: Megaphone },
     { key: 'notifications', label: 'Notifications', icon: Bell },
@@ -183,19 +178,14 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('dashboard')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [bellOpen, setBellOpen] = useState(false)
-  const [loginEntity, setLoginEntity] = useState<UserRole | null>(() =>
-    parseEntityFromPath(window.location.pathname),
-  )
   const [loginMode, setLoginMode] = useState<'signin' | 'signup'>(() =>
     parseAuthModeFromSearch(window.location.search),
   )
-  const [slideDirection, setSlideDirection] = useState<'forward' | 'backward'>('forward')
   const [authMismatchError, setAuthMismatchError] = useState<AuthExternalError | null>(null)
   const [oauthInProgress, setOauthInProgress] = useState(() =>
     extractOAuthCallbackInfo(window.location.href).isCallbackPath,
   )
-  const loginEntityRef = useRef<UserRole | null>(loginEntity)
-  loginEntityRef.current = loginEntity
+  const activeUserIdRef = useRef<string | null>(null)
 
   const [apartments, setApartments] = useState<ApartmentRecord[]>([])
   const [complaints, setComplaints] = useState<Complaint[]>([])
@@ -237,13 +227,8 @@ export function App() {
       if (!active) return
 
       if (callbackInfo.error || callbackInfo.errorDescription || callbackInfo.errorCode) {
-        const targetRole =
-          consumePendingOAuthEntity() ??
-          parseEntityFromPath(window.location.pathname)
-        const targetPath = targetRole ? ENTITY_PORTALS[targetRole].path : '/'
-        window.history.replaceState(null, '', targetPath)
-        loginEntityRef.current = targetRole
-        setLoginEntity(targetRole)
+        consumePendingOAuthEntity()
+        window.history.replaceState(null, '', '/')
         setLoginMode('signin')
         setAuthMismatchError({
           message: formatOAuthErrorMessage(callbackInfo),
@@ -255,18 +240,10 @@ export function App() {
       }
 
       if (error) {
-        const targetRole =
-          consumePendingOAuthEntity() ??
-          parseEntityFromPath(window.location.pathname)
+        consumePendingOAuthEntity()
         if (callbackInfo.isCallbackPath) {
-          window.history.replaceState(
-            null,
-            '',
-            targetRole ? ENTITY_PORTALS[targetRole].path : '/',
-          )
+          window.history.replaceState(null, '', '/')
         }
-        loginEntityRef.current = targetRole
-        setLoginEntity(targetRole)
         setAuthMismatchError({
           message: error.message || 'Unable to verify Google authentication session.',
         })
@@ -277,11 +254,7 @@ export function App() {
       }
 
       if (data.session?.access_token) {
-        const pendingRole = consumePendingOAuthEntity()
-        if (pendingRole) {
-          loginEntityRef.current = pendingRole
-          setLoginEntity(pendingRole)
-        }
+        consumePendingOAuthEntity()
         if (callbackInfo.isCallbackPath) {
           window.history.replaceState(null, '', '/')
         }
@@ -292,16 +265,8 @@ export function App() {
       }
 
       if (callbackInfo.isCallbackPath || callbackInfo.code) {
-        const targetRole =
-          consumePendingOAuthEntity() ??
-          parseEntityFromPath(window.location.pathname)
-        window.history.replaceState(
-          null,
-          '',
-          targetRole ? ENTITY_PORTALS[targetRole].path : '/',
-        )
-        loginEntityRef.current = targetRole
-        setLoginEntity(targetRole)
+        consumePendingOAuthEntity()
+        window.history.replaceState(null, '', '/')
         setLoginMode('signin')
         if (callbackInfo.code) {
           setAuthMismatchError({
@@ -318,6 +283,7 @@ export function App() {
     const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
       setAccessToken(session?.access_token ?? null)
       if (!session) {
+        activeUserIdRef.current = null
         setUser(null)
         setComplaints([])
         setVisitors([])
@@ -347,42 +313,12 @@ export function App() {
 
   useEffect(() => {
     const handlePopState = () => {
-      setLoginEntity(parseEntityFromPath(window.location.pathname))
       setLoginMode(parseAuthModeFromSearch(window.location.search))
       setAuthMismatchError(null)
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
   }, [])
-
-  const navigateLoginRoute = useCallback(
-    (role: UserRole | null, mode: 'signin' | 'signup' = 'signin') => {
-      if (role && loginEntityRef.current) {
-        const currentIdx = ENTITY_ORDER.indexOf(loginEntityRef.current)
-        const nextIdx = ENTITY_ORDER.indexOf(role)
-        const isWrapBackward = currentIdx === 0 && nextIdx === ENTITY_ORDER.length - 1
-        const isWrapForward = currentIdx === ENTITY_ORDER.length - 1 && nextIdx === 0
-        if (isWrapBackward) {
-          setSlideDirection('backward')
-        } else if (isWrapForward) {
-          setSlideDirection('forward')
-        } else {
-          setSlideDirection(nextIdx < currentIdx ? 'backward' : 'forward')
-        }
-      } else {
-        setSlideDirection('forward')
-      }
-      const nextPath = role ? ENTITY_PORTALS[role].path : '/'
-      const nextUrl = role && mode === 'signup' ? `${nextPath}?mode=signup` : nextPath
-      if (window.location.pathname + window.location.search !== nextUrl) {
-        window.history.pushState(null, '', nextUrl)
-      }
-      setLoginEntity(role)
-      setLoginMode(mode)
-      setAuthMismatchError(null)
-    },
-    [],
-  )
 
   const refreshRoleData = useCallback(async (token: string, actor: CurrentUser) => {
     setLoadingDomain(true)
@@ -420,7 +356,7 @@ export function App() {
         tasks.push(fetchFacilities(token, actor.role === 'admin').then(setFacilities))
         tasks.push(fetchBookings(token).then((r) => setBookings(r.items)))
       }
-      if (actor.role === 'admin' || actor.role === 'technician') {
+      if (actor.role === 'admin' || actor.role === 'maintenance') {
         tasks.push(fetchTechnicians(token).then(setTechnicians))
         tasks.push(fetchWorkOrders(token).then((r) => setWorkOrders(r.items)))
       }
@@ -450,30 +386,23 @@ export function App() {
       setLoadingProfile(true)
       setProfileError(null)
       try {
-        const expectedEntity = loginEntityRef.current
         const profile = await fetchCurrentUser(token)
-        if (expectedEntity && profile.role !== expectedEntity) {
-          setUser(null)
-          const portalPath = ENTITY_PORTALS[expectedEntity].path
-          if (window.location.pathname !== portalPath) {
-            window.history.replaceState(null, '', portalPath)
-          }
-          setAuthMismatchError({
-            message: `This account has the "${profile.role}" role and cannot sign in through the ${ENTITY_PORTALS[expectedEntity].portalTitle}.`,
-            actualRole: profile.role,
-          })
-          await supabase?.auth.signOut()
-          return
-        }
         setAuthMismatchError(null)
         if (window.location.pathname !== '/') {
           window.history.replaceState(null, '', '/')
         }
+        const isNewUserSession = activeUserIdRef.current !== profile.id
+        activeUserIdRef.current = profile.id
         setUser(profile)
         const defaultTab = ROLE_TABS[profile.role][0].key
         setActiveTab((prev) =>
-          ROLE_TABS[profile.role].some((t) => t.key === prev) ? prev : defaultTab,
+          !isNewUserSession && ROLE_TABS[profile.role].some((t) => t.key === prev)
+            ? prev
+            : defaultTab,
         )
+        if (profile.status !== 'active') {
+          return
+        }
         await refreshRoleData(token, profile)
       } catch (err) {
         setUser(null)
@@ -538,11 +467,15 @@ export function App() {
 
   async function handleSignOut() {
     if (!supabase) return
-    const previousRole = user?.role ?? loginEntity
     setSigningOut(true)
     try {
       await supabase.auth.signOut()
-      navigateLoginRoute(previousRole ?? null, 'signin')
+      activeUserIdRef.current = null
+      if (window.location.pathname + window.location.search !== '/') {
+        window.history.replaceState(null, '', '/')
+      }
+      setLoginMode('signin')
+      setAuthMismatchError(null)
     } finally {
       setSigningOut(false)
     }
@@ -563,39 +496,20 @@ export function App() {
   }
 
   if (!accessToken) {
-    const isOpeningPage = !loginEntity
     return (
-      <div
-        className={
-          isOpeningPage
-            ? 'min-h-screen bg-black text-white'
-            : 'min-h-screen bg-slate-50 text-slate-900'
-        }
-      >
+      <div className="min-h-screen bg-slate-50 text-slate-900">
         <Navbar
           user={null}
-          variant={isOpeningPage ? 'dark' : 'light'}
+          variant="light"
           onSignOut={handleSignOut}
           signingOut={signingOut}
         />
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-          {loginEntity ? (
-            <AuthForm
-              entity={loginEntity}
-              initialMode={loginMode}
-              slideDirection={slideDirection}
-              externalError={authMismatchError}
-              onBackToHub={() => navigateLoginRoute(null)}
-              onSelectEntity={(role, mode = 'signin') => navigateLoginRoute(role, mode)}
-              onClearExternalError={() => setAuthMismatchError(null)}
-            />
-          ) : (
-            <EntityLoginHub
-              externalError={authMismatchError?.message ?? null}
-              onClearExternalError={() => setAuthMismatchError(null)}
-              onSelectEntity={(role, mode = 'signin') => navigateLoginRoute(role, mode)}
-            />
-          )}
+          <AuthForm
+            initialMode={loginMode}
+            externalError={authMismatchError}
+            onClearExternalError={() => setAuthMismatchError(null)}
+          />
         </main>
       </div>
     )
@@ -654,6 +568,30 @@ export function App() {
               </div>
             </div>
           </div>
+        </main>
+      </div>
+    )
+  }
+
+  if (user.status !== 'active') {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar user={user} onSignOut={handleSignOut} signingOut={signingOut} />
+        <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+          <AccountOnboardingPanel
+            accessToken={accessToken}
+            user={user}
+            onProfileUpdated={(updated) => {
+              setUser(updated)
+              if (updated.status === 'active') {
+                setActiveTab(ROLE_TABS[updated.role][0].key)
+                void refreshRoleData(accessToken, updated)
+              }
+            }}
+            onRefreshStatus={() => void loadWorkspace(accessToken)}
+            onSignOut={() => void handleSignOut()}
+            signingOut={signingOut}
+          />
         </main>
       </div>
     )
@@ -1022,7 +960,7 @@ export function App() {
           )}
 
           {activeTab === 'work_orders' &&
-            (user.role === 'admin' || user.role === 'technician') && (
+            (user.role === 'admin' || user.role === 'maintenance') && (
               <MaintenancePanel
                 accessToken={accessToken}
                 user={user}

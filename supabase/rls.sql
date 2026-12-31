@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Nestly — Complete Row-Level Security (RLS) Policies & Security Helpers
--- Covers all 25 Nestly tables for Resident, Security, Technician & Admin roles.
+-- Covers all Nestly tables for Resident, Security, Maintenance & Admin roles.
 -- ============================================================================
 
 -- Helper functions (SECURITY DEFINER avoids recursive RLS evaluation)
@@ -11,7 +11,19 @@ STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-    SELECT role FROM public.profiles WHERE id = auth.uid();
+    SELECT role FROM public.profiles
+    WHERE id = (select auth.uid())
+      AND status = 'active';
+$$;
+
+CREATE OR REPLACE FUNCTION public.current_user_status()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT status FROM public.profiles WHERE id = (select auth.uid());
 $$;
 
 CREATE OR REPLACE FUNCTION public.is_active_resident_of(target_apartment_id UUID)
@@ -24,8 +36,11 @@ AS $$
     SELECT EXISTS (
         SELECT 1
         FROM public.resident_apartments ra
-        WHERE ra.resident_id = auth.uid()
+        JOIN public.profiles p ON p.id = ra.resident_id
+        WHERE ra.resident_id = (select auth.uid())
           AND ra.apartment_id = target_apartment_id
+          AND p.status = 'active'
+          AND p.role = 'resident'
           AND ra.active_from <= timezone('utc', now())
           AND (ra.active_to IS NULL OR ra.active_to > timezone('utc', now()))
     );
@@ -38,10 +53,17 @@ STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-    SELECT id FROM public.technicians WHERE profile_id = auth.uid() LIMIT 1;
+    SELECT t.id
+    FROM public.technicians t
+    JOIN public.profiles p ON p.id = t.profile_id
+    WHERE t.profile_id = (select auth.uid())
+      AND p.status = 'active'
+      AND p.role = 'maintenance'
+      AND t.active = TRUE
+    LIMIT 1;
 $$;
 
--- Prevent non-admin users from escalating their own role
+-- Prevent non-admin users from escalating role, status, or review metadata
 CREATE OR REPLACE FUNCTION public.prevent_role_escalation()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -49,9 +71,16 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-    IF NEW.role IS DISTINCT FROM OLD.role THEN
-        IF auth.uid() IS NOT NULL AND public.current_user_role() <> 'admin' THEN
-            RAISE EXCEPTION 'Only administrators can change user roles';
+    IF auth.uid() IS NOT NULL AND public.current_user_role() <> 'admin' THEN
+        IF NEW.role IS DISTINCT FROM OLD.role
+           OR NEW.status IS DISTINCT FROM OLD.status
+           OR NEW.email_verified IS DISTINCT FROM OLD.email_verified
+           OR NEW.invited_by IS DISTINCT FROM OLD.invited_by
+           OR NEW.invited_role IS DISTINCT FROM OLD.invited_role
+           OR NEW.status_reason IS DISTINCT FROM OLD.status_reason
+           OR NEW.reviewed_by IS DISTINCT FROM OLD.reviewed_by
+           OR NEW.reviewed_at IS DISTINCT FROM OLD.reviewed_at THEN
+            RAISE EXCEPTION 'Only administrators can change user roles or account activation statuses';
         END IF;
     END IF;
     RETURN NEW;
@@ -67,13 +96,16 @@ CREATE TRIGGER trg_profiles_prevent_role_escalation
 REVOKE ALL ON FUNCTION public.prevent_role_escalation() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.current_user_role() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.current_user_role() TO authenticated;
+REVOKE ALL ON FUNCTION public.current_user_status() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.current_user_status() TO authenticated;
 REVOKE ALL ON FUNCTION public.is_active_resident_of(UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.is_active_resident_of(UUID) TO authenticated;
 REVOKE ALL ON FUNCTION public.current_technician_id() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.current_technician_id() TO authenticated;
 
--- Enable RLS across all 25 tables
+-- Enable RLS across all tables
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.staff_invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.apartments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.resident_apartments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.family_members ENABLE ROW LEVEL SECURITY;
@@ -126,7 +158,13 @@ CREATE POLICY "profiles_select_own_or_admin"
 DROP POLICY IF EXISTS "profiles_insert_own_resident" ON public.profiles;
 CREATE POLICY "profiles_insert_own_resident"
     ON public.profiles FOR INSERT TO authenticated
-    WITH CHECK (id = (select auth.uid()) AND role = 'resident');
+    WITH CHECK (id = (select auth.uid()) AND role = 'resident' AND status = 'active');
+
+DROP POLICY IF EXISTS "staff_invitations_admin_all" ON public.staff_invitations;
+CREATE POLICY "staff_invitations_admin_all"
+    ON public.staff_invitations FOR ALL TO authenticated
+    USING (public.current_user_role() = 'admin')
+    WITH CHECK (public.current_user_role() = 'admin');
 
 DROP POLICY IF EXISTS "profiles_update_own_or_admin" ON public.profiles;
 CREATE POLICY "profiles_update_own_or_admin"

@@ -14,7 +14,7 @@ const ROLE_BADGE_STYLES: Record<UserRole, string> = {
   resident: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   admin: 'bg-indigo-50 text-indigo-700 border-indigo-200',
   security: 'bg-amber-50 text-amber-700 border-amber-200',
-  technician: 'bg-sky-50 text-sky-700 border-sky-200',
+  maintenance: 'bg-sky-50 text-sky-700 border-sky-200',
 }
 
 export function Navbar({
